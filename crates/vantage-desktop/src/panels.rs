@@ -10,7 +10,7 @@ use gpui::{
     ScrollWheelEvent, SharedString, Stateful, Styled, Window, div, prelude::*, px, relative,
 };
 use vantage_core::format;
-use vantage_ui::widgets::{chip, icon_button, kv, label, mono, unavailable};
+use vantage_ui::widgets::{chip, icon_button, kv, label, mono, segmented, tooltip, unavailable};
 use vantage_ui::{ActiveTheme, Icon, PanelDescriptor, PanelRegistry};
 
 use crate::DesktopStore;
@@ -149,7 +149,7 @@ fn slider(
 }
 
 /// A pill toggle: accent-tinted when on. Disabled when `perm` is `No`.
-fn toggle(
+fn pill(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
     on: bool,
@@ -241,7 +241,7 @@ impl DesktopPanel {
                     for (i, s) in a.sinks.iter().enumerate() {
                         let name = s.name.clone();
                         outs = outs.child(
-                            toggle(
+                            pill(
                                 ("sink", i),
                                 short_device(&s.description),
                                 s.name == a.default_sink,
@@ -272,7 +272,14 @@ impl DesktopPanel {
                 let (id, max) = (d.id.clone(), d.max);
                 c = c.child(
                     row()
-                        .child(div().w(px(22.)).flex_none().text_color(t.text_muted).child("☀"))
+                        .child(
+                            div()
+                                .w(px(22.))
+                                .flex_none()
+                                .flex()
+                                .justify_center()
+                                .child(Icon::Sun.el().size(px(14.)).text_color(t.text_muted)),
+                        )
                         .child(slider(
                             "bright",
                             i,
@@ -315,7 +322,7 @@ impl DesktopPanel {
                     text = "Wi-Fi (hw off)".into();
                 }
                 let on = w.enabled;
-                toggles = toggles.child(toggle("wifi", text, on, perm, cx).on_click(cx.listener(
+                toggles = toggles.child(pill("wifi", text, on, perm, cx).on_click(cx.listener(
                     move |this, _, _, cx| {
                         if perm != Permission::No {
                             this.send(DesktopCommand::SetWifi(!on), cx)
@@ -323,14 +330,14 @@ impl DesktopPanel {
                     },
                 )));
             } else if let Some(n) = &w.connection {
-                toggles = toggles.child(toggle("net", format!("⇅ {n}"), true, Permission::No, cx));
+                toggles = toggles.child(pill("net", format!("⇅ {n}"), true, Permission::No, cx));
             }
         }
         if let Ok(b) = &st.bluetooth {
             let on = b.powered;
             let n = b.devices.iter().filter(|d| d.connected).count();
             let text = if on && n > 0 { format!("Bluetooth · {n}") } else { "Bluetooth".into() };
-            toggles = toggles.child(toggle("bt", text, on, Permission::Yes, cx).on_click(
+            toggles = toggles.child(pill("bt", text, on, Permission::Yes, cx).on_click(
                 cx.listener(move |this, _, _, cx| this.send(DesktopCommand::SetBluetooth(!on), cx)),
             ));
         }
@@ -354,28 +361,22 @@ impl DesktopPanel {
         if let Ok(pp) = &st.power_profiles
             && pp.available.len() > 1
         {
-            let mut seg = row().gap(px(2.)).p(px(2.)).rounded(m.radius_small).bg(t.surface_hover);
-            for (i, p) in pp.available.iter().enumerate() {
-                let active = *p == pp.active;
-                let name = p.clone();
-                seg = seg.child(
-                    div()
-                        .id(("profile", i))
-                        .flex_1()
-                        .flex()
-                        .justify_center()
-                        .py(px(2.))
-                        .rounded(m.radius_small)
-                        .text_size(m.text_xs)
-                        .cursor_pointer()
-                        .when(active, |d| d.bg(t.accent.opacity(0.25)).text_color(t.text))
-                        .when(!active, |d| d.text_color(t.text_muted).hover(|s| s.text_color(t.text)))
-                        .child(profile_label(p).to_string())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.send(DesktopCommand::SetPowerProfile(name.clone()), cx)
-                        })),
-                );
-            }
+            let labels: Vec<&str> = pp.available.iter().map(|p| profile_label(p)).collect();
+            let selected = pp.available.iter().position(|p| *p == pp.active).unwrap_or(usize::MAX);
+            let names = pp.available.clone();
+            let store = self.store.clone();
+            let seg = segmented(
+                "profile",
+                &labels,
+                selected,
+                move |i, _, cx| {
+                    if let Some(n) = names.get(i) {
+                        let n = n.clone();
+                        store.update(cx, |s, cx| s.send(DesktopCommand::SetPowerProfile(n), cx));
+                    }
+                },
+                cx,
+            );
             c = c.child(seg);
         }
 
@@ -477,6 +478,16 @@ impl DesktopPanel {
                     .cursor_pointer()
                     .hover(|s| s.text_color(t.text).bg(t.border_strong))
             };
+            let tip = match perm {
+                Some(Permission::NeedsAuth) => Some("Your system will ask for your password (polkit)"),
+                Some(Permission::No) => Some("Not allowed for this user on this system"),
+                None => Some("Session manager (logind) not reachable"),
+                Some(Permission::Yes) if a.needs_confirm() => Some("Click twice to confirm"),
+                Some(Permission::Yes) => None,
+            };
+            if let Some(tip) = tip {
+                b = b.tooltip(tooltip(tip));
+            }
             if enabled {
                 b = b.on_click(cx.listener(move |this, _, _, cx| this.click_power(a, cx)));
             }

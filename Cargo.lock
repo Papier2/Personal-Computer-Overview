@@ -6162,11 +6162,15 @@ name = "vantage-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dirs 6.0.0",
  "flume",
  "gpui",
  "log",
+ "serde",
+ "serde_json",
  "vantage-core",
  "vantage-ui",
+ "zbus",
 ]
 
 [[package]]

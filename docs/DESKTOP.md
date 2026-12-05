@@ -89,7 +89,7 @@ listed in the README; the app itself never needs root.
 ## Requests for other workstreams / the lead
 
 * `vantage-ui`: icons for Wi-Fi, Bluetooth, brightness, power and gamepad
-  (we use text/emoji until then), and a shared slider widget (ours is local in
+  (brightness now uses `Icon::Sun`; the rest use text until then), and a shared slider widget (ours is local in
   `panels.rs`: 20 click zones + scroll, could move to `widgets`).
 * Default layouts don't include `desktop.*` panels yet; add them from **+** in
   edit mode, or the lead can put `desktop.controls` into a preset.
