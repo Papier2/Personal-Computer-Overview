@@ -26,6 +26,9 @@ sysinfo = "=0.40.2"
 # sysmon: kill/setpriority/getuid for the user's own processes. Already in the
 # tree via gpui; stays locked at 0.2.177 (see the pin note above).
 libc = "0.2"
+# D-Bus for desktop controls + MPRIS (vantage-desktop). Already in the tree via gpui/ashpd.
+zbus = "5"
+serde_json = "1"
 # vantage-audio: capture of the default sink monitor (libpipewire bindings, user session, no root).
 pipewire = "0.10"
 # vantage-audio: real-input FFT for the spectrum analyser.

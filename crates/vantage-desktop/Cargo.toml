@@ -9,5 +9,11 @@ gpui.workspace = true
 anyhow.workspace = true
 log.workspace = true
 flume.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+dirs.workspace = true
+zbus.workspace = true
 vantage-core.workspace = true
 vantage-ui.workspace = true
+
+[dev-dependencies]
