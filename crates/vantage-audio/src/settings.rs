@@ -43,10 +43,11 @@ impl Style {
     }
 }
 
-/// Colour scheme for the visualiser.
+/// Colour gradient for the visualiser (independent of the app palette;
+/// `Accent` follows the app accent and album art).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Palette {
+pub enum Gradient {
     /// Follows the app accent (which follows album art when enabled).
     #[default]
     Accent,
@@ -59,15 +60,15 @@ pub enum Palette {
     Custom,
 }
 
-impl Palette {
-    pub const ALL: [Palette; 7] = [
-        Palette::Accent,
-        Palette::Aurora,
-        Palette::Sunset,
-        Palette::Ocean,
-        Palette::Ember,
-        Palette::Mono,
-        Palette::Custom,
+impl Gradient {
+    pub const ALL: [Gradient; 7] = [
+        Gradient::Accent,
+        Gradient::Aurora,
+        Gradient::Sunset,
+        Gradient::Ocean,
+        Gradient::Ember,
+        Gradient::Mono,
+        Gradient::Custom,
     ];
 
     pub fn next(self) -> Self {
@@ -77,13 +78,13 @@ impl Palette {
 
     pub fn label(self) -> &'static str {
         match self {
-            Palette::Accent => "Accent",
-            Palette::Aurora => "Aurora",
-            Palette::Sunset => "Sunset",
-            Palette::Ocean => "Ocean",
-            Palette::Ember => "Ember",
-            Palette::Mono => "Mono",
-            Palette::Custom => "Custom",
+            Gradient::Accent => "Accent",
+            Gradient::Aurora => "Aurora",
+            Gradient::Sunset => "Sunset",
+            Gradient::Ocean => "Ocean",
+            Gradient::Ember => "Ember",
+            Gradient::Mono => "Mono",
+            Gradient::Custom => "Custom",
         }
     }
 }
@@ -109,11 +110,9 @@ pub struct AudioSettings {
     pub style: Style,
     /// Panel id → style, written when the user cycles a panel's style.
     pub styles: BTreeMap<String, Style>,
-    pub palette: Palette,
-    /// Hex colours (`#rrggbb`) for [`Palette::Custom`], low → high frequency.
+    pub gradient: Gradient,
+    /// Hex colours (`#rrggbb`) for [`Gradient::Custom`], low → high frequency.
     pub custom_gradient: Vec<String>,
-    /// Drive the app-wide audio pulse (audio-reactive accents).
-    pub reactive_accent: bool,
     /// Show falling peak caps on bar styles.
     pub peaks: bool,
     /// Optional PipeWire node name to capture instead of the default output,
@@ -136,9 +135,8 @@ impl Default for AudioSettings {
             monstercat: d.monstercat,
             style: Style::Bars,
             styles: BTreeMap::new(),
-            palette: Palette::Accent,
+            gradient: Gradient::Accent,
             custom_gradient: vec!["#22d3ee".into(), "#7c6cff".into(), "#f472b6".into()],
-            reactive_accent: true,
             peaks: true,
             target: String::new(),
         }
@@ -191,7 +189,7 @@ mod tests {
         assert_eq!(back, s);
         assert_eq!(back.style_for("audio.wave", Style::Bars), Style::Scope);
         assert_eq!(Style::Scope.next(), Style::Bars);
-        assert_eq!(Palette::Custom.next(), Palette::Accent);
+        assert_eq!(Gradient::Custom.next(), Gradient::Accent);
     }
 
     #[test]

@@ -8,8 +8,8 @@
 //! * [`settings`] – `[modules.audio]` schema.
 //!
 //! Publishes [`AudioLevels`] to `Bus::audio` and the bass envelope to
-//! `Bus::set_pulse` (when "reactive accent" is on) while audio is playing, and
-//! nothing while it's silent.
+//! `Bus::set_pulse` while audio is playing, and nothing while it's silent.
+//! Audio-reactive colour follows the app-wide "React to audio" setting.
 //!
 //! Panels: `audio.spectrum` (bars), `audio.wave` (oscilloscope) and
 //! `audio.compact` (small, control-less, meant for the mini-player). Other
@@ -28,7 +28,7 @@ use vantage_ui::bus::Bus;
 use vantage_ui::{Icon, PanelDescriptor, PanelRegistry, Settings};
 
 pub use capture::CaptureStatus;
-pub use settings::{AudioSettings, Palette, Style};
+pub use settings::{AudioSettings, Gradient, Style};
 pub use view::VisualizerView;
 
 use crate::dsp::{DspConfig, Frame};
@@ -164,7 +164,6 @@ impl AudioStore {
     }
 
     fn apply_frame(&mut self, frame: Frame, cx: &mut Context<Self>) {
-        let pulse = if self.settings.reactive_accent { frame.pulse } else { 0.0 };
         let levels = if frame.active {
             AudioLevels {
                 bars: frame.bars.clone(),
@@ -179,7 +178,8 @@ impl AudioStore {
             *l = levels;
             cx.notify();
         });
-        Bus::set_pulse(cx, pulse);
+        // The theme decides whether to use it ("React to audio" setting).
+        Bus::set_pulse(cx, frame.pulse);
         self.frame = frame;
         cx.notify();
     }

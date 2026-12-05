@@ -9,11 +9,12 @@ use gpui::{
     px, size,
 };
 use vantage_core::bus::Rgb;
-use vantage_ui::widgets::{chip, is_compact, unavailable};
+use vantage_core::config::ThemeMode;
+use vantage_ui::widgets::{chip, is_compact, tooltip, unavailable};
 use vantage_ui::{ActiveTheme, Theme};
 
 use crate::capture::CaptureStatus;
-use crate::settings::{Palette, Style};
+use crate::settings::{Gradient, Style};
 use crate::{AudioStore, PANEL_SPECTRUM};
 
 /// A visualiser panel. Create with [`VisualizerView::new`]; the mini-player
@@ -94,8 +95,8 @@ impl Render for VisualizerView {
         self.update_peaks(&bars, frame.active);
         let peaks =
             if settings.peaks && matches!(style, Style::Bars) { self.peaks.clone() } else { Vec::new() };
-        let colors = palette_colors(settings.palette, &settings.custom_gradient, &t);
-        let pulse = if settings.reactive_accent { frame.pulse } else { 0.0 };
+        let colors = gradient_colors(settings.gradient, &settings.custom_gradient, &t);
+        let pulse = if t.audio_reactive { frame.pulse } else { 0.0 };
         let idle = !frame.active;
         let waveform = frame.waveform.clone();
         let compact_view = self.compact;
@@ -167,9 +168,10 @@ impl Render for VisualizerView {
             } else {
                 format!("×{:.2}", settings.sensitivity)
             };
-            let button = |id: &'static str, label: SharedString| {
+            let button = |id: &'static str, label: SharedString, tip: &'static str| {
                 div()
                     .id(id)
+                    .tooltip(tooltip(tip))
                     .cursor_pointer()
                     .px(px(6.))
                     .py(px(1.))
@@ -188,7 +190,7 @@ impl Render for VisualizerView {
                 .right(px(2.))
                 .flex()
                 .gap(px(4.))
-                .child(button("viz-style", style.label().into()).on_click(move |_, _, cx| {
+                .child(button("viz-style", style.label().into(), "Visual style").on_click(move |_, _, cx| {
                     let pid = pid.clone();
                     AudioStore::update_settings(cx, |s| {
                         let cur = s.style_for(&pid, if pid == PANEL_SPECTRUM { s.style } else { style });
@@ -196,21 +198,29 @@ impl Render for VisualizerView {
                     });
                 }))
                 .when(style != Style::Scope, |d| {
-                    d.child(button("viz-palette", settings.palette.label().into()).on_click(|_, _, cx| {
-                        AudioStore::update_settings(cx, |s| s.palette = s.palette.next());
-                    }))
+                    d.child(
+                        button("viz-palette", settings.gradient.label().into(), "Colour gradient").on_click(
+                            |_, _, cx| {
+                                AudioStore::update_settings(cx, |s| s.gradient = s.gradient.next());
+                            },
+                        ),
+                    )
                 })
-                .child(button("viz-sens-down", "−".into()).on_click(|_, _, cx| {
+                .child(button("viz-sens-down", "−".into(), "Less sensitive").on_click(|_, _, cx| {
                     AudioStore::update_settings(cx, |s| s.sensitivity = (s.sensitivity / 1.25).max(0.05));
                 }))
-                .child(button("viz-sens-up", "+".into()).on_click(|_, _, cx| {
+                .child(button("viz-sens-up", "+".into(), "More sensitive").on_click(|_, _, cx| {
                     AudioStore::update_settings(cx, |s| s.sensitivity = (s.sensitivity * 1.25).min(20.0));
                 }))
                 .child(
-                    button("viz-auto", if settings.auto_sensitivity { "Auto" } else { "Fixed" }.into())
-                        .on_click(|_, _, cx| {
-                            AudioStore::update_settings(cx, |s| s.auto_sensitivity = !s.auto_sensitivity)
-                        }),
+                    button(
+                        "viz-auto",
+                        if settings.auto_sensitivity { "Auto" } else { "Fixed" }.into(),
+                        "Automatic sensitivity follows the loudness",
+                    )
+                    .on_click(|_, _, cx| {
+                        AudioStore::update_settings(cx, |s| s.auto_sensitivity = !s.auto_sensitivity)
+                    }),
                 );
             let info = div()
                 .absolute()
@@ -247,7 +257,8 @@ impl Paint<'_> {
     fn color_at(&self, f: f32) -> Hsla {
         let c = sample_gradient(self.colors, f);
         // Brighten a touch on the beat.
-        Hsla { l: (c.l + self.pulse * 0.08).min(0.92), ..c }
+        let lift = if self.theme.mode == ThemeMode::Dark { 0.08 } else { -0.06 };
+        Hsla { l: (c.l + self.pulse * lift).clamp(0.08, 0.92), ..c }
     }
 
     fn gap(&self, n: usize) -> Pixels {
@@ -551,23 +562,23 @@ fn hex(h: u32) -> Hsla {
     gpui::rgb(h).into()
 }
 
-/// Gradient stops (low → high frequency) for a palette.
-pub fn palette_colors(p: Palette, custom: &[String], t: &Theme) -> Vec<Hsla> {
+/// Gradient stops (low → high frequency).
+pub fn gradient_colors(p: Gradient, custom: &[String], t: &Theme) -> Vec<Hsla> {
     match p {
-        Palette::Accent => {
+        Gradient::Accent => {
             // Analogous ramp around the (possibly album-art) accent.
             let a = t.accent;
             vec![rotate(a, -0.09), a, rotate(a, 0.10)]
         }
-        Palette::Aurora => vec![hex(0x22d3ee), hex(0x34d399), hex(0x7c6cff), hex(0xc084fc)],
-        Palette::Sunset => vec![hex(0xfbbf24), hex(0xfb7185), hex(0xc026d3)],
-        Palette::Ocean => vec![hex(0x2563eb), hex(0x0ea5e9), hex(0x22d3ee), hex(0x5eead4)],
-        Palette::Ember => vec![hex(0xef4444), hex(0xf97316), hex(0xfde047)],
-        Palette::Mono => vec![t.text_muted, t.text],
-        Palette::Custom => {
+        Gradient::Aurora => vec![hex(0x22d3ee), hex(0x34d399), hex(0x7c6cff), hex(0xc084fc)],
+        Gradient::Sunset => vec![hex(0xfbbf24), hex(0xfb7185), hex(0xc026d3)],
+        Gradient::Ocean => vec![hex(0x2563eb), hex(0x0ea5e9), hex(0x22d3ee), hex(0x5eead4)],
+        Gradient::Ember => vec![hex(0xef4444), hex(0xf97316), hex(0xfde047)],
+        Gradient::Mono => vec![t.text_muted, t.text],
+        Gradient::Custom => {
             let v: Vec<Hsla> =
                 custom.iter().filter_map(|s| Rgb::parse_hex(s)).map(|c| hex(c.to_u32())).collect();
-            if v.is_empty() { palette_colors(Palette::Accent, &[], t) } else { v }
+            if v.is_empty() { gradient_colors(Gradient::Accent, &[], t) } else { v }
         }
     }
 }
