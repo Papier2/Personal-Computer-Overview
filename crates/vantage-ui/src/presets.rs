@@ -74,7 +74,8 @@ fn overview() -> Layout {
             ("sysmon.network", 1, 1),
             ("sysmon.disks", 1, 1),
             ("sysmon.system", 1, 1),
-            ("sysmon.processes", 3, 2),
+            ("desktop.controls", 1, 2),
+            ("sysmon.processes", 2, 2),
         ]),
     }
 }
@@ -103,6 +104,9 @@ fn monitor() -> Layout {
             ("sysmon.network", 1, 1),
             ("sysmon.disks", 1, 1),
             ("sysmon.system", 1, 1),
+            ("sysmon.sensors", 1, 1),
+            ("desktop.power", 1, 1),
+            ("desktop.devices", 1, 1),
             ("sysmon.processes", 3, 3),
         ]),
     }
@@ -117,6 +121,7 @@ fn music() -> Layout {
             ("sysmon.cpu", 1, 1),
             ("audio.spectrum", 2, 2),
             ("player.queue", 1, 2),
+            ("audio.wave", 3, 1),
             ("player.library", 3, 2),
         ]),
     }
@@ -127,6 +132,7 @@ fn gaming() -> Layout {
         columns: 1,
         density: Density::Compact,
         panels: slots(&[
+            ("desktop.gaming", 1, 2),
             ("sysmon.cpu", 1, 1),
             ("sysmon.gpu", 1, 1),
             ("sysmon.memory", 1, 1),
@@ -151,6 +157,9 @@ fn wall() -> Layout {
             ("sysmon.system", 1, 1),
             ("sysmon.processes", 3, 2),
             ("player.queue", 1, 2),
+            ("desktop.controls", 1, 2),
+            ("audio.wave", 2, 1),
+            ("sysmon.sensors", 1, 1),
         ]),
     }
 }

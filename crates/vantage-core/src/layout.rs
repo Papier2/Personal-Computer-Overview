@@ -82,7 +82,8 @@ impl Layout {
                     PanelSlot::new("sysmon.system", 1, 1),
                     PanelSlot::new("player.now_playing", 2, 1),
                     PanelSlot::new("audio.spectrum", 1, 1),
-                    PanelSlot::new("sysmon.processes", 3, 2),
+                    PanelSlot::new("desktop.controls", 1, 2),
+                    PanelSlot::new("sysmon.processes", 2, 2),
                 ],
             },
             Preset::Compact => Self {
