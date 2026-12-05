@@ -4,10 +4,22 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["pipewire"]
+# Live capture of system output. Without it the module builds and shows an
+# honest "capture disabled" state (useful on machines without libpipewire-dev).
+pipewire = ["dep:pipewire"]
+
 [dependencies]
 gpui.workspace = true
 anyhow.workspace = true
 log.workspace = true
 flume.workspace = true
+serde.workspace = true
+realfft.workspace = true
+pipewire = { workspace = true, optional = true }
 vantage-core.workspace = true
 vantage-ui.workspace = true
+
+[dev-dependencies]
+toml.workspace = true
