@@ -9,7 +9,7 @@ use gpui::{App, Application};
 use vantage_core::AppConfig;
 use vantage_core::config::ViewMode;
 use vantage_ui::bus::Bus;
-use vantage_ui::{Assets, Settings, Theme};
+use vantage_ui::{Assets, Settings};
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -43,16 +43,7 @@ fn main() {
 }
 
 /// (Re)builds the theme from settings, keeping any album-art accent.
+/// The logic lives in the design system (`vantage_ui::theme::apply`).
 pub fn apply_theme(cx: &mut App) {
-    let cfg = Settings::get(cx);
-    let mut theme = Theme::from_appearance(&cfg.appearance, cfg.layout.density);
-    if let Some(old) = cx.try_global::<Theme>() {
-        if old.accent != old.accent_configured {
-            theme.accent = old.accent;
-            theme.chart[0] = old.accent;
-        }
-        theme.pulse = old.pulse;
-    }
-    cx.set_global(theme);
-    cx.refresh_windows();
+    vantage_ui::theme::apply(cx);
 }

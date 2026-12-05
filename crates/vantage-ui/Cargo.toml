@@ -11,3 +11,7 @@ anyhow.workspace = true
 log.workspace = true
 vantage-core.workspace = true
 flume.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+toml.workspace = true

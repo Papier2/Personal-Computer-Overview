@@ -1,9 +1,11 @@
 //! Small composable building blocks. Prefer these over ad-hoc styling so every
 //! module shares spacing, type scale and colours.
 
+use std::rc::Rc;
+
 use gpui::{
-    App, Div, ElementId, FontWeight, Hsla, ParentElement, Pixels, SharedString, Stateful, Styled, div,
-    prelude::*, px, relative,
+    AnyView, App, AppContext as _, ClickEvent, Context, Div, ElementId, FontWeight, Hsla, IntoElement,
+    ParentElement, Pixels, Render, SharedString, Stateful, Styled, Window, div, prelude::*, px, relative,
 };
 
 use crate::icons::Icon;
@@ -106,4 +108,147 @@ pub fn unavailable(reason: impl Into<SharedString>, cx: &App) -> Div {
         .text_size(t.metrics().text_sm)
         .text_color(t.text_faint)
         .child(reason.into())
+}
+
+/// A small text tooltip. Use as `.tooltip(tooltip("Settings"))` on any
+/// element with an id.
+pub fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text = text.into();
+    move |_, cx| cx.new(|_| Tooltip(text.clone())).into()
+}
+
+pub struct Tooltip(pub SharedString);
+
+impl Render for Tooltip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.theme();
+        let m = t.metrics();
+        div()
+            .px(px(7.))
+            .py(px(3.))
+            .rounded(m.radius_small)
+            .bg(t.surface_raised)
+            .border_1()
+            .border_color(t.border_strong)
+            .shadow_md()
+            .text_size(m.text_xs)
+            .text_color(t.text)
+            .font_family(t.font_family.clone())
+            .child(self.0.clone())
+    }
+}
+
+type SelectFn = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// Segmented control: a row of mutually exclusive options.
+/// `on_select` receives the index that was clicked.
+pub fn segmented(
+    id: impl Into<SharedString>,
+    options: &[&str],
+    selected: usize,
+    on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    let t = cx.theme();
+    let m = t.metrics();
+    let id: SharedString = id.into();
+    let on_select: SelectFn = Rc::new(on_select);
+    let mut row = div().flex().p(px(2.)).gap(px(2.)).rounded(m.radius_small).bg(t.background);
+    for (i, opt) in options.iter().enumerate() {
+        let on_select = on_select.clone();
+        let active = i == selected;
+        row = row.child(
+            div()
+                .id(SharedString::from(format!("{id}-{i}")))
+                .flex_1()
+                .flex()
+                .justify_center()
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(m.radius_small - px(1.))
+                .text_size(m.text_sm)
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .when(active, |d| d.bg(t.surface_hover).text_color(t.text).font_weight(FontWeight::MEDIUM))
+                .when(!active, |d| d.text_color(t.text_muted).hover(|s| s.text_color(t.text)))
+                .on_click(move |_: &ClickEvent, window, cx| on_select(i, window, cx))
+                .child(opt.to_string()),
+        );
+    }
+    row
+}
+
+/// On/off switch. Add `.on_click(..)` at the call site.
+pub fn toggle(id: impl Into<ElementId>, on: bool, cx: &App) -> Stateful<Div> {
+    let t = cx.theme();
+    let (w, h, knob) = (px(28.), px(16.), px(12.));
+    div()
+        .id(id)
+        .flex_none()
+        .flex()
+        .items_center()
+        .w(w)
+        .h(h)
+        .p(px(2.))
+        .rounded_full()
+        .cursor_pointer()
+        .bg(if on { t.accent } else { t.border_strong })
+        .when(on, |d| d.justify_end())
+        .child(div().size(knob).rounded_full().bg(if on { t.background } else { t.text_muted }))
+}
+
+/// A labelled settings row: title (+ optional hint) on the left, control on the right.
+pub fn setting_row(
+    title: impl Into<SharedString>,
+    hint: Option<&str>,
+    control: impl IntoElement,
+    cx: &App,
+) -> Div {
+    let t = cx.theme();
+    let m = t.metrics();
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .py(px(4.))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .child(div().text_size(m.text_sm).text_color(t.text).child(title.into()))
+                .when_some(hint, |d, h| {
+                    d.child(div().text_size(m.text_xs).text_color(t.text_faint).child(h.to_string()))
+                }),
+        )
+        .child(control)
+}
+
+/// Section heading for settings-like lists.
+pub fn section(title: impl Into<SharedString>, cx: &App) -> Div {
+    let t = cx.theme();
+    div()
+        .pt(px(10.))
+        .pb(px(2.))
+        .text_size(t.metrics().text_xs)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(t.text_faint)
+        .child(title.into())
+}
+
+/// Round colour swatch; `selected` draws a ring. Add `.on_click(..)`.
+pub fn swatch(id: impl Into<ElementId>, color: Hsla, selected: bool, cx: &App) -> Stateful<Div> {
+    let t = cx.theme();
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(22.))
+        .p(px(2.))
+        .rounded_full()
+        .border_2()
+        .border_color(if selected { t.text } else { crate::theme::transparent() })
+        .cursor_pointer()
+        .hover(|s| s.border_color(t.text_muted))
+        .child(div().size_full().rounded_full().bg(color))
 }
