@@ -11,3 +11,13 @@ log.workspace = true
 flume.workspace = true
 vantage-core.workspace = true
 vantage-ui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+dirs.workspace = true
+rodio.workspace = true
+lofty.workspace = true
+notify.workspace = true
+image.workspace = true
+
+[dev-dependencies]
+toml.workspace = true
