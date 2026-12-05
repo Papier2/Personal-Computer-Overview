@@ -11,6 +11,8 @@ Owner: **UI/UX** workstream (`crates/vantage-ui`, `vantage-app/src/{dashboard,mi
   specific look is essential.
 * Audio-reactive accents: `t.accent_pulsed()` (respects the "React to audio"
   setting). Only use it in views that already repaint with the audio.
+* Size-aware panels: `vantage_ui::Measured` (`size.probe()` inside a
+  `relative()` parent, then `size.w()`, `size.is_compact()`).
 * Tinted backgrounds: `t.accent_wash()`.
 * Widgets: `stat`, `kv`, `meter`, `chip`, `icon_button`, `unavailable`,
   plus `tooltip("text")` (use as `.tooltip(tooltip("…"))`), `segmented`,
