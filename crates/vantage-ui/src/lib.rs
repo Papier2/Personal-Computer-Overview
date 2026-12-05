@@ -3,6 +3,7 @@
 //! * [`theme`]  – colour/spacing/type tokens as a GPUI global (`cx.theme()`).
 //! * [`palette`] – palette families, accent presets, contrast maths.
 //! * [`prefs`]  – design-system preferences (`[modules.ui]`): palette, graph style…
+//! * [`measure`] – `Measured`, a size probe for panels that adapt to their size.
 //! * [`presets`] – named dashboard layouts (Overview, Monitor, Music, Gaming…).
 //! * [`settings_sheet`] – the appearance/layout settings view.
 //! * [`widgets`] – small composable pieces (stat, meter, chip, icon button).
@@ -17,6 +18,7 @@
 pub mod bus;
 pub mod graph;
 pub mod icons;
+pub mod measure;
 pub mod palette;
 pub mod panel;
 pub mod prefs;
@@ -27,6 +29,7 @@ pub mod theme;
 pub mod widgets;
 
 pub use icons::{Assets, Icon};
+pub use measure::Measured;
 pub use panel::{PanelDescriptor, PanelRegistry};
 pub use prefs::{GraphStyle, UiPrefs};
 pub use settings::Settings;
