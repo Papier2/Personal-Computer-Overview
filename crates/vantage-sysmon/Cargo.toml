@@ -13,3 +13,4 @@ flume.workspace = true
 vantage-core.workspace = true
 vantage-ui.workspace = true
 sysinfo.workspace = true
+libc.workspace = true
