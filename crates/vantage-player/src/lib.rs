@@ -1,33 +1,48 @@
 //! Music player (Hummingbird-inspired). Owned by the Music Player workstream.
 //!
-//! SKELETON STATUS: this crate currently provides only the *interface* the
-//! rest of the app relies on, so the dashboard and mini-player mode work end
-//! to end:
-//! * `player.now_playing` panel and the mini-player view, both driven purely
-//!   by `Bus::now_playing` and sending `PlayerCommand`s via `Bus::send`.
-//! * No audio engine yet: commands are drained and logged.
+//! * [`library`]   – scans `~/Music` + configured dirs, reads tags/art (lofty),
+//!   caches metadata, groups by album/artist/genre, search.
+//! * [`engine`]    – playback thread (rodio → cpal/ALSA → PipeWire): queue,
+//!   seek, volume, shuffle/repeat, resume of the last session.
+//! * [`queue`]     – the play queue logic (pure, tested).
+//! * [`playlists`] – `.m3u8` playlists in `~/.local/share/vantage/playlists`.
+//! * [`art`]       – album-art accent colour for the theme.
+//! * [`store`]     – GPUI state + bus/settings bridges, file watching.
+//! * [`views`] / [`mini`] – library and queue panels, now-playing/mini-player.
 //!
-//! The workstream replaces the command drain with a real engine (library
-//! scan, decoding, queue, playlists, album art) that publishes `NowPlaying`
-//! on the bus and calls `Bus::set_album_accent` when art changes.
+//! Settings live in `[modules.player]` (see [`settings::PlayerSettings`]).
 
+pub mod art;
+pub mod engine;
+pub mod library;
 pub mod mini;
+pub mod playlists;
+pub mod queue;
+pub mod settings;
+pub mod store;
+pub mod ui;
+pub mod views;
 
 use gpui::{App, AppContext as _};
-use vantage_ui::bus::Bus;
 use vantage_ui::{Icon, PanelDescriptor, PanelRegistry};
 
 pub fn init(cx: &mut App) {
-    if let Some(rx) = Bus::take_player_commands(cx) {
-        // Placeholder engine: log and drop. Replace in Phase 3.
-        cx.background_executor()
-            .spawn(async move {
-                while let Ok(cmd) = rx.recv_async().await {
-                    log::info!("player (not implemented yet) got {cmd:?}");
-                }
-            })
-            .detach();
-    }
+    let store = store::PlayerStore::start(cx);
+    let s = store.clone();
+    PanelRegistry::register(
+        cx,
+        PanelDescriptor::new("player.library", "Library", Icon::Music, (2, 2), move |_, cx| {
+            let s = s.clone();
+            cx.new(|cx| views::LibraryPanel::new(s, cx)).into()
+        }),
+    );
+    PanelRegistry::register(
+        cx,
+        PanelDescriptor::new("player.queue", "Queue", Icon::Layout, (1, 2), move |_, cx| {
+            let s = store.clone();
+            cx.new(|cx| views::QueuePanel::new(s, cx)).into()
+        }),
+    );
     PanelRegistry::register(
         cx,
         PanelDescriptor::new("player.now_playing", "Now playing", Icon::Music, (2, 1), |_, cx| {

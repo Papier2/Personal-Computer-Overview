@@ -26,6 +26,15 @@ sysinfo = "=0.40.2"
 # sysmon: kill/setpriority/getuid for the user's own processes. Already in the
 # tree via gpui; stays locked at 0.2.177 (see the pin note above).
 libc = "0.2"
+# Music player (vantage-player):
+# rodio 0.21 (cpal 0.16 / alsa 0.9) rather than 0.23: newer cpal pulls alsa 0.11,
+# which needs libc >=0.2.178 and would break the libc pin above. On Nobara the
+# ALSA backend goes through pipewire-alsa, so output still lands in PipeWire.
+rodio = { version = "0.21", default-features = false, features = ["playback", "symphonia-all"] }
+lofty = "0.25"     # tags + embedded album art for every common format
+notify = "9"       # inotify-based library watching (refresh on add/remove)
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] } # art accent colour; already built by gpui
+serde_json = "1"   # library cache; already built by gpui
 
 vantage-core = { path = "crates/vantage-core" }
 vantage-ui = { path = "crates/vantage-ui" }
