@@ -1,0 +1,22 @@
+[package]
+name = "vantage-app"
+description = "The Vantage binary: windows, dashboard, mini-player mode, wiring."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vantage"
+path = "src/main.rs"
+
+[dependencies]
+gpui.workspace = true
+anyhow.workspace = true
+log.workspace = true
+env_logger.workspace = true
+vantage-core.workspace = true
+vantage-ui.workspace = true
+vantage-sysmon.workspace = true
+vantage-player.workspace = true
+vantage-audio.workspace = true
+vantage-desktop.workspace = true

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Vantage
+GenericName=Desktop Command Center
+Comment=System monitor, audio visualizer and music player in one window
+Exec=vantage
+Icon=utilities-system-monitor
+Terminal=false
+Categories=System;Monitor;Audio;AudioVideo;
+StartupWMClass=vantage

@@ -1,0 +1,40 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+default-members = ["crates/vantage-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.88"
+
+# Shared dependency versions. Workstreams: add new deps HERE (and note why in
+# docs/ARCHITECTURE.md) rather than pinning versions in your own crate.
+[workspace.dependencies]
+gpui = "0.2.2"
+anyhow = "1"
+log = "0.4"
+env_logger = "0.11"
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+dirs = "6"
+flume = "0.11"
+# Pinned: sysinfo >=0.40.3 needs libc >=0.2.191, which dropped ENOATTR and breaks
+# xattr 0.2 (pulled in by gpui). Also keep libc locked at 0.2.177 in Cargo.lock.
+sysinfo = "=0.40.2"
+
+vantage-core = { path = "crates/vantage-core" }
+vantage-ui = { path = "crates/vantage-ui" }
+vantage-sysmon = { path = "crates/vantage-sysmon" }
+vantage-player = { path = "crates/vantage-player" }
+vantage-audio = { path = "crates/vantage-audio" }
+vantage-desktop = { path = "crates/vantage-desktop" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2

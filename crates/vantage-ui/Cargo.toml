@@ -1,0 +1,13 @@
+[package]
+name = "vantage-ui"
+description = "Design system (theme tokens, widgets, graphs) and the Panel registry."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gpui.workspace = true
+anyhow.workspace = true
+log.workspace = true
+vantage-core.workspace = true
+flume.workspace = true
