@@ -54,10 +54,10 @@ impl Bus {
     }
 
     /// Sets (or clears) the album-art accent and repaints every window.
-    /// Respects the user's "dynamic accent" setting.
+    /// Respects the user's "dynamic accent" setting, keeps the colour
+    /// readable on the current palette, and cross-fades when animations are on.
     pub fn set_album_accent(cx: &mut App, color: Option<Rgb>) {
-        cx.global_mut::<Theme>().set_dynamic_accent(color);
-        cx.refresh_windows();
+        crate::theme::animate_accent(cx, color);
     }
 
     /// Sets the audio pulse (0..=1) used for audio-reactive accents.

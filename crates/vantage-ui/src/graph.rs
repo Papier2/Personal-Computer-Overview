@@ -16,6 +16,7 @@ use gpui::{
     Window, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px,
 };
 
+use crate::prefs::GraphStyle;
 use crate::theme::ActiveTheme;
 
 pub type FormatFn = Rc<dyn Fn(f32) -> String>;
@@ -38,6 +39,7 @@ pub struct AreaGraph {
     grid: bool,
     format: Option<FormatFn>,
     mirror: bool,
+    style: Option<GraphStyle>,
 }
 
 impl AreaGraph {
@@ -49,6 +51,7 @@ impl AreaGraph {
             grid: true,
             format: None,
             mirror: false,
+            style: None,
         }
     }
 
@@ -84,6 +87,13 @@ impl AreaGraph {
     /// Hover readout formatter, e.g. `|v| format!("{v:.0}%")`.
     pub fn format(mut self, f: impl Fn(f32) -> String + 'static) -> Self {
         self.format = Some(Rc::new(f));
+        self
+    }
+
+    /// Pins the drawing style. Without it the user's setting
+    /// (`theme.graph_style`) is used, which is almost always what you want.
+    pub fn style(mut self, style: GraphStyle) -> Self {
+        self.style = Some(style);
         self
     }
 
@@ -151,35 +161,53 @@ fn paint_area(g: &AreaGraph, bounds: Bounds<Pixels>, window: &mut Window, cx: &m
             })
             .collect();
 
-        if s.filled {
+        let style = g.style.unwrap_or(theme.graph_style);
+        let base = |x: Pixels| point(x, bounds.origin.y + px(base_y));
+        if style == GraphStyle::Bars {
+            let bw = (step * 0.7).max(1.0);
+            let last = pts.len() - 1;
+            for (i, p) in pts.iter().enumerate() {
+                let top = if down { bounds.origin.y + px(base_y) } else { p.y };
+                let bh = if down { p.y - top } else { bounds.origin.y + px(base_y) - p.y };
+                if bh <= px(0.) {
+                    continue;
+                }
+                let color = if i == last { s.color } else { s.color.opacity(0.55) };
+                window.paint_quad(fill(Bounds::new(point(p.x - px(bw), top), gpui::size(px(bw), bh)), color));
+            }
+            continue;
+        }
+        let smooth = style != GraphStyle::Linear;
+        if s.filled && style != GraphStyle::Line {
             let mut b = gpui::PathBuilder::fill();
-            b.move_to(bounds.origin + point(pts[0].x - bounds.origin.x, px(base_y)));
+            b.move_to(base(pts[0].x));
             b.line_to(pts[0]);
-            smooth_through(&mut b, &pts);
-            b.line_to(bounds.origin + point(pts[pts.len() - 1].x - bounds.origin.x, px(base_y)));
+            trace(&mut b, &pts, smooth);
+            b.line_to(base(pts[pts.len() - 1].x));
             b.close();
             if let Ok(path) = b.build() {
-                let grad = if down {
-                    linear_gradient(
-                        180.,
-                        linear_color_stop(s.color.opacity(0.02), 0.0),
-                        linear_color_stop(s.color.opacity(0.32), 1.0),
-                    )
-                } else {
-                    linear_gradient(
-                        180.,
-                        linear_color_stop(s.color.opacity(0.32), 0.0),
-                        linear_color_stop(s.color.opacity(0.02), 1.0),
-                    )
-                };
-                window.paint_path(path, grad);
+                let (top, bottom) = (s.color.opacity(0.32), s.color.opacity(0.02));
+                let (a, z) = if down { (bottom, top) } else { (top, bottom) };
+                window.paint_path(
+                    path,
+                    linear_gradient(180., linear_color_stop(a, 0.0), linear_color_stop(z, 1.0)),
+                );
             }
         }
-        let mut b = gpui::PathBuilder::stroke(px(1.5));
+        let mut b = gpui::PathBuilder::stroke(px(if style == GraphStyle::Line { 1.75 } else { 1.5 }));
         b.move_to(pts[0]);
-        smooth_through(&mut b, &pts);
+        trace(&mut b, &pts, smooth);
         if let Ok(path) = b.build() {
             window.paint_path(path, s.color);
+        }
+        // "Now" marker on the newest sample of the primary series.
+        if si == 0 {
+            let p = pts[pts.len() - 1];
+            let r = px(2.5);
+            window.paint_quad(
+                fill(Bounds::new(point(p.x - r * 2.0, p.y - r), gpui::size(r * 2.0, r * 2.0)), s.color)
+                    .corner_radii(r),
+            );
         }
     }
 
@@ -208,6 +236,16 @@ fn paint_area(g: &AreaGraph, bounds: Bounds<Pixels>, window: &mut Window, cx: &m
             let text =
                 if secs == 0 { parts.join("  ") } else { format!("{}  ·  -{secs}", parts.join("  ")) };
             paint_label(&text, bounds, mouse, window, cx);
+        }
+    }
+}
+
+fn trace(b: &mut gpui::PathBuilder, pts: &[Point<Pixels>], smooth: bool) {
+    if smooth {
+        smooth_through(b, pts);
+    } else {
+        for p in &pts[1..] {
+            b.line_to(*p);
         }
     }
 }

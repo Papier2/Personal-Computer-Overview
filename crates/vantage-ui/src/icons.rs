@@ -35,6 +35,11 @@ pub enum Icon {
     Layout,
     ArrowsH,
     ArrowsV,
+    Sun,
+    Moon,
+    Check,
+    Focus,
+    ResizeCorner,
 }
 
 impl Icon {
@@ -64,6 +69,11 @@ impl Icon {
             Icon::Layout => "layout",
             Icon::ArrowsH => "arrows-h",
             Icon::ArrowsV => "arrows-v",
+            Icon::Sun => "sun",
+            Icon::Moon => "moon",
+            Icon::Check => "check",
+            Icon::Focus => "focus",
+            Icon::ResizeCorner => "resize-corner",
         }
     }
 
@@ -148,10 +158,23 @@ impl Icon {
             Icon::ArrowsV => {
                 r#"<path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4" stroke="black" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
             }
+            Icon::Sun => {
+                r#"<circle cx="12" cy="12" r="4" fill="black"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" stroke="black" stroke-width="2" stroke-linecap="round"/>"#
+            }
+            Icon::Moon => r#"<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" fill="black"/>"#,
+            Icon::Check => {
+                r#"<path d="M5 12.5l4.5 4.5L19 7.5" stroke="black" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+            }
+            Icon::Focus => {
+                r#"<path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" stroke="black" stroke-width="2" fill="none" stroke-linecap="round"/>"#
+            }
+            Icon::ResizeCorner => {
+                r#"<path d="M20 10L10 20M20 15l-5 5M20 5L5 20" stroke="black" stroke-width="2" stroke-linecap="round"/>"#
+            }
         }
     }
 
-    const ALL: [Icon; 24] = [
+    const ALL: [Icon; 29] = [
         Icon::Play,
         Icon::Pause,
         Icon::Next,
@@ -176,6 +199,11 @@ impl Icon {
         Icon::Layout,
         Icon::ArrowsH,
         Icon::ArrowsV,
+        Icon::Sun,
+        Icon::Moon,
+        Icon::Check,
+        Icon::Focus,
+        Icon::ResizeCorner,
     ];
 }
 
