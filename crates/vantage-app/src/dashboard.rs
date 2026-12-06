@@ -23,6 +23,9 @@ use vantage_ui::widgets::{icon_button, tooltip};
 use vantage_ui::{ActiveTheme, Icon, PanelDescriptor, PanelRegistry, Settings, UiPrefs, theme};
 
 /// Minimum comfortable card width; narrower windows reflow to fewer columns.
+/// Panel opened by the toolbar's library button.
+const LIBRARY_PANEL: &str = "player.library";
+
 const MIN_COLUMN_WIDTH: f32 = 230.0;
 const TOOLBAR_HEIGHT: f32 = 30.0;
 
@@ -163,6 +166,30 @@ impl Dashboard {
                         this.add_menu = !this.add_menu;
                         cx.notify();
                     }),
+                ))
+            })
+            .child({
+                // One click to the music library: opens it full-window (focus
+                // mode) even if it isn't part of the current layout.
+                let lib_open = self.focused.as_ref().is_some_and(|f| f.as_ref() == LIBRARY_PANEL);
+                active(tb("tb-library", Icon::Music, "Music library", cx), lib_open).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        if this.focused.as_ref().is_some_and(|f| f.as_ref() == LIBRARY_PANEL) {
+                            this.focused = None;
+                        } else if PanelRegistry::get(cx, LIBRARY_PANEL).is_some() {
+                            Settings::update(cx, |c| {
+                                if c.layout.index_of(LIBRARY_PANEL).is_none() {
+                                    let mut slot = vantage_core::layout::PanelSlot::new(LIBRARY_PANEL, 2, 2);
+                                    slot.visible = false;
+                                    c.layout.panels.push(slot);
+                                }
+                            });
+                            this.focused = Some(LIBRARY_PANEL.into());
+                            this.editing = false;
+                            this.add_menu = false;
+                        }
+                        cx.notify();
+                    },
                 ))
             })
             .child(
