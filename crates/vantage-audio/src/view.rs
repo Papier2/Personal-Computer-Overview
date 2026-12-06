@@ -112,7 +112,10 @@ impl Render for VisualizerView {
                     p.glow(window);
                 }
                 if idle && bars.iter().all(|v| *v <= 0.0) && style != Style::Scope {
-                    p.idle(window, idle_bars.clamp(8, if compact { 24 } else { 96 }));
+                    // Rest where the active style draws from: centre line for
+                    // mirrored styles, bottom edge for the others.
+                    let centered = matches!(style, Style::Mirrored | Style::Packet);
+                    p.idle(window, idle_bars.clamp(8, if compact { 24 } else { 96 }), centered);
                     return;
                 }
                 match style {
@@ -266,23 +269,25 @@ impl Paint<'_> {
         ));
     }
 
-    fn idle(&self, window: &mut Window, n: usize) {
+    fn idle(&self, window: &mut Window, n: usize, centered: bool) {
         let b = self.bounds;
         let gap = self.gap(n);
         let bw = ((b.size.width - gap * (n as f32 - 1.0)) / n as f32).max(px(1.));
         // Resting bars: short stubs in the gradient colours, so a silent
         // visualiser still reads as a visualiser instead of a text message.
         let h = px(3.);
-        let y = b.origin.y + b.size.height - h;
+        let y =
+            if centered { b.origin.y + (b.size.height - h) / 2.0 } else { b.origin.y + b.size.height - h };
+        let corners = if centered {
+            gpui::Corners::all(px(1.))
+        } else {
+            gpui::Corners { top_left: px(1.), top_right: px(1.), ..Default::default() }
+        };
         for i in 0..n {
             let x = b.origin.x + (bw + gap) * i as f32;
             let c = self.color_at(i as f32 / (n - 1).max(1) as f32);
             window.paint_quad(
-                fill(Bounds::new(point(x, y), size(bw, h)), c.opacity(0.45)).corner_radii(gpui::Corners {
-                    top_left: px(1.),
-                    top_right: px(1.),
-                    ..Default::default()
-                }),
+                fill(Bounds::new(point(x, y), size(bw, h)), c.opacity(0.45)).corner_radii(corners),
             );
         }
     }
