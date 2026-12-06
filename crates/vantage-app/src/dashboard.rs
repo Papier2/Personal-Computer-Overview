@@ -262,20 +262,26 @@ impl Dashboard {
             )
     }
 
-    fn add_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn add_menu(&self, max_h: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
         let m = t.metrics();
         let layout = Settings::get(cx).layout.clone();
-        let hidden: Vec<_> = PanelRegistry::all(cx)
+        let mut hidden: Vec<_> = PanelRegistry::all(cx)
             .into_iter()
             .filter(|d| layout.index_of(&d.id).map(|ix| !layout.panels[ix].visible).unwrap_or(true))
             .collect();
+        // Group by module (sysmon, player, audio, ...) so related panels sit together.
+        hidden.sort_by(|a, b| a.id.cmp(&b.id));
         let mut menu = div()
             .id("add-menu")
             .absolute()
             .top(px(toolbar_metrics(t.density).0 + 2.))
             .right(px(8.))
             .w(px(220.))
+            // A short window (e.g. the top third of a portrait monitor) must
+            // still reach every entry, so cap the height and scroll.
+            .max_h(px(max_h.max(80.)))
+            .overflow_y_scroll()
             .p(px(4.))
             .rounded(m.radius)
             .bg(t.surface_raised)
@@ -411,7 +417,12 @@ impl Dashboard {
             .border_color(if editing { t.border_strong } else { t.border })
             .overflow_hidden()
             .child(header)
-            .child(div().flex_1().min_h_0().child(view));
+            .child(
+                // Cached: a panel re-renders only when an entity it read
+                // notifies (or on a full refresh), so a 30 Hz visualiser no
+                // longer repaints every other card.
+                div().flex_1().min_h_0().child(view.cached(gpui::StyleRefinement::default().size_full())),
+            );
 
         if editing {
             let accent = t.accent;
@@ -595,7 +606,10 @@ impl Render for Dashboard {
                 )
             })
             .child(content)
-            .when(self.add_menu, |d| d.child(self.add_menu(cx)))
+            .when(self.add_menu, |d| {
+                let max_h = f32::from(window.viewport_size().height) - toolbar_metrics(cx.theme().density).0 - 12.;
+                d.child(self.add_menu(max_h, cx))
+            })
             .when(self.settings_open, |d| {
                 let close = cx.listener(|this, _: &(), _, cx| {
                     this.settings_open = false;

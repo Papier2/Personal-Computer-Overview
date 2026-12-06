@@ -100,6 +100,7 @@ impl Render for VisualizerView {
         let idle = !frame.active;
         let waveform = frame.waveform.clone();
         let compact_view = self.compact;
+        let idle_bars = if bars.is_empty() { settings.bars } else { bars.len() };
 
         let art = canvas(
             |_, _, _| {},
@@ -111,7 +112,7 @@ impl Render for VisualizerView {
                     p.glow(window);
                 }
                 if idle && bars.iter().all(|v| *v <= 0.0) && style != Style::Scope {
-                    p.idle(window, if compact { 16 } else { 48 });
+                    p.idle(window, idle_bars.clamp(8, if compact { 24 } else { 96 }));
                     return;
                 }
                 match style {
@@ -135,27 +136,6 @@ impl Render for VisualizerView {
             this.hovered = *hovered;
             cx.notify();
         }));
-
-        let waiting = idle && !self.hovered;
-        if waiting {
-            let msg = match &status {
-                CaptureStatus::Connecting => "Connecting to PipeWire…",
-                _ => "Waiting for audio",
-            };
-            root = root.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(m.text_xs)
-                    .text_color(t.text_faint)
-                    .child(msg),
-            );
-        }
 
         if self.hovered {
             let panel_id = self.panel_id.to_string();
@@ -290,17 +270,19 @@ impl Paint<'_> {
         let b = self.bounds;
         let gap = self.gap(n);
         let bw = ((b.size.width - gap * (n as f32 - 1.0)) / n as f32).max(px(1.));
-        let h = px(2.);
-        let y = if self.compact {
-            b.origin.y + (b.size.height - h) / 2.0
-        } else {
-            b.origin.y + b.size.height - h
-        };
+        // Resting bars: short stubs in the gradient colours, so a silent
+        // visualiser still reads as a visualiser instead of a text message.
+        let h = px(3.);
+        let y = b.origin.y + b.size.height - h;
         for i in 0..n {
             let x = b.origin.x + (bw + gap) * i as f32;
+            let c = self.color_at(i as f32 / (n - 1).max(1) as f32);
             window.paint_quad(
-                fill(Bounds::new(point(x, y), size(bw, h)), self.theme.text_faint.opacity(0.35))
-                    .corner_radii(px(1.)),
+                fill(Bounds::new(point(x, y), size(bw, h)), c.opacity(0.45)).corner_radii(gpui::Corners {
+                    top_left: px(1.),
+                    top_right: px(1.),
+                    ..Default::default()
+                }),
             );
         }
     }

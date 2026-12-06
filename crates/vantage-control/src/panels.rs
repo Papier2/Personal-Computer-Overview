@@ -20,6 +20,8 @@ enum Kind {
     Cpu,
     Gpu,
     Gaming,
+    /// Only the things you can change: tuned profile + LACT GPU controls.
+    Tuning,
 }
 
 pub fn register(store: Entity<ControlStore>, cx: &mut App) {
@@ -27,6 +29,7 @@ pub fn register(store: Entity<ControlStore>, cx: &mut App) {
         ("control.cpu", "CPU tuning", Icon::Cpu, (1, 2), Kind::Cpu),
         ("control.gpu", "GPU tuning", Icon::Gpu, (1, 2), Kind::Gpu),
         ("control.gaming", "Game boost", Icon::Play, (1, 2), Kind::Gaming),
+        ("control.tuning", "Tuning", Icon::Gpu, (2, 2), Kind::Tuning),
     ] {
         let store = store.clone();
         PanelRegistry::register(
@@ -94,9 +97,16 @@ fn hint(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
 impl Render for ControlPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match self.kind {
-            Kind::Cpu => self.cpu(cx),
-            Kind::Gpu => self.gpu(cx),
+            Kind::Cpu => self.cpu(false, cx),
+            Kind::Gpu => self.gpu(false, cx),
             Kind::Gaming => self.gaming(cx),
+            Kind::Tuning => div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(self.cpu(true, cx))
+                .child(self.gpu(true, cx))
+                .into_any_element(),
         };
         let t = cx.theme().clone();
         let msg = self.store.read(cx).state.message.clone();
@@ -121,7 +131,7 @@ impl Render for ControlPanel {
 }
 
 impl ControlPanel {
-    fn cpu(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn cpu(&mut self, controls_only: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = cx.theme().clone();
         let st = self.store.read(cx).state.clone();
         let mut col = div().flex().flex_col().gap(px(3.));
@@ -167,6 +177,9 @@ impl ControlPanel {
                 ));
             }
         }
+        if controls_only {
+            return col.into_any_element();
+        }
         let c = &st.cpu;
         col = col.child(section("CPU FREQUENCY (read-only)", cx));
         let mhz = |k: Option<u64>| k.map(|k| format!("{:.2} GHz", k as f64 / 1e6));
@@ -192,7 +205,7 @@ impl ControlPanel {
         col.into_any_element()
     }
 
-    fn gpu(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn gpu(&mut self, controls_only: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = cx.theme().clone();
         let st = self.store.read(cx).state.clone();
         let mut col = div().flex().flex_col().gap(px(4.));
@@ -219,7 +232,7 @@ impl ControlPanel {
                     col = col.child(hint(e.clone(), cx));
                 }
                 // Still show what sysfs tells us, locked.
-                for g in &st.gpus {
+                for g in st.gpus.iter().filter(|_| !controls_only) {
                     col = col.child(section(format!("{} (read-only)", g.card), cx));
                     if let Some(r) = locked("Perf level", g.perf_level.clone(), cx) {
                         col = col.child(r);
