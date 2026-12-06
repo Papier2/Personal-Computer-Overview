@@ -542,3 +542,120 @@ pub(crate) mod tests {
         fs::remove_dir_all(&dir).ok();
     }
 }
+
+/// A folder under a music root, used as an automatic playlist (termusic
+/// style). `tracks` includes everything below it, in path order, so an
+/// "Artist" folder plays all its album folders in order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FolderNode {
+    pub path: PathBuf,
+    pub name: String,
+    /// 0 for folders directly inside a music root.
+    pub depth: usize,
+    pub tracks: Vec<PathBuf>,
+    pub has_children: bool,
+}
+
+/// Builds the folder tree (pre-order: each folder followed by its
+/// sub-folders, alphabetically) from the library's tracks. The music roots
+/// themselves aren't listed: that's just "all songs".
+pub fn folder_playlists<'a>(tracks: impl Iterator<Item = &'a Path>, roots: &[PathBuf]) -> Vec<FolderNode> {
+    use std::collections::BTreeMap;
+    // Path's Ord compares component-wise, so a BTreeMap yields pre-order.
+    let mut by_dir: BTreeMap<PathBuf, (usize, Vec<PathBuf>)> = BTreeMap::new();
+    for t in tracks {
+        let Some(root) = roots.iter().filter(|r| t.starts_with(r)).max_by_key(|r| r.as_os_str().len()) else {
+            continue;
+        };
+        let mut dir = t.parent();
+        while let Some(d) = dir {
+            if d == root.as_path() || !d.starts_with(root) {
+                break;
+            }
+            let depth = d.strip_prefix(root).map(|r| r.components().count() - 1).unwrap_or(0);
+            by_dir.entry(d.to_path_buf()).or_insert_with(|| (depth, Vec::new())).1.push(t.to_path_buf());
+            dir = d.parent();
+        }
+    }
+    let dirs: Vec<PathBuf> = by_dir.keys().cloned().collect();
+    by_dir
+        .into_iter()
+        .enumerate()
+        .map(|(i, (path, (depth, mut tracks)))| {
+            tracks.sort_by(|a, b| natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
+            let has_children = dirs.get(i + 1).is_some_and(|n| n.starts_with(&path));
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            FolderNode { path, name, depth, tracks, has_children }
+        })
+        .collect()
+}
+
+/// "Track 2" < "Track 10": compares digit runs numerically.
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (a.peek().copied(), b.peek().copied()) {
+            (None, None) => return std::cmp::Ordering::Equal,
+            (None, _) => return std::cmp::Ordering::Less,
+            (_, None) => return std::cmp::Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let mut na = String::new();
+                while let Some(c) = a.peek().copied().filter(char::is_ascii_digit) {
+                    na.push(c);
+                    a.next();
+                }
+                let mut nb = String::new();
+                while let Some(c) = b.peek().copied().filter(char::is_ascii_digit) {
+                    nb.push(c);
+                    b.next();
+                }
+                let (ta, tb) = (na.trim_start_matches('0'), nb.trim_start_matches('0'));
+                let ord = ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb));
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+            (Some(x), Some(y)) => {
+                let ord = x.to_lowercase().cmp(y.to_lowercase());
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+                a.next();
+                b.next();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    #[test]
+    fn folders_become_playlists() {
+        let root = PathBuf::from("/m");
+        let files: Vec<PathBuf> = [
+            "/m/Artist/Album 2/10 b.mp3",
+            "/m/Artist/Album 2/2 a.mp3",
+            "/m/Artist/Album 1/01.flac",
+            "/m/Loose.mp3",
+            "/m/Zed/x.ogg",
+            "/other/y.mp3",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        let nodes = folder_playlists(files.iter().map(|p| p.as_path()), &[root]);
+        let names: Vec<_> = nodes.iter().map(|n| (n.name.as_str(), n.depth, n.has_children)).collect();
+        assert_eq!(
+            names,
+            vec![("Artist", 0, true), ("Album 1", 1, false), ("Album 2", 1, false), ("Zed", 0, false)]
+        );
+        assert_eq!(nodes[0].tracks.len(), 3);
+        // Natural order inside a folder: 2 before 10.
+        assert!(nodes[2].tracks[0].ends_with("2 a.mp3"));
+        assert!(nodes[2].tracks[1].ends_with("10 b.mp3"));
+        // Artist folder plays Album 1 before Album 2.
+        assert!(nodes[0].tracks[0].ends_with("01.flac"));
+    }
+}

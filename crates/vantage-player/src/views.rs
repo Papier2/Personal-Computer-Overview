@@ -16,7 +16,7 @@ use vantage_ui::widgets::{mono, unavailable};
 use vantage_ui::{ActiveTheme, Icon};
 
 use crate::engine::{EngineMsg, EngineStatus};
-use crate::library::{Group, Library, Track, plural};
+use crate::library::{FolderNode, Group, Library, Track, folder_playlists, plural};
 use crate::store::{PlayerStore, ScanState, repeat_label};
 use crate::ui::{FieldEvent, TextField, text_button, tool_button};
 
@@ -60,7 +60,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    const ALL: [Tab; 6] = [Tab::Songs, Tab::Albums, Tab::Artists, Tab::Genres, Tab::Playlists, Tab::Folders];
+    const ALL: [Tab; 6] = [Tab::Playlists, Tab::Songs, Tab::Albums, Tab::Artists, Tab::Genres, Tab::Folders];
 
     fn label(self) -> &'static str {
         match self {
@@ -69,7 +69,8 @@ impl Tab {
             Tab::Artists => "Artists",
             Tab::Genres => "Genres",
             Tab::Playlists => "Playlists",
-            Tab::Folders => "Folders",
+            // Music folders the library scans (settings), not folder playlists.
+            Tab::Folders => "Sources",
         }
     }
 
@@ -87,8 +88,14 @@ impl Tab {
 /// view survives library re-scans.
 #[derive(Debug, Clone, PartialEq)]
 enum Detail {
-    Group { tab: Tab, name: String, subtitle: String },
+    Group {
+        tab: Tab,
+        name: String,
+        subtitle: String,
+    },
     Playlist(PathBuf),
+    /// An automatic playlist: everything under this folder.
+    Folder(PathBuf),
 }
 
 /// One cached list for the current tab + query (re-filtered only when the
@@ -98,6 +105,9 @@ struct ListCache {
     key: Option<(u64, Tab, String)>,
     tracks: Arc<Vec<PathBuf>>,
     groups: Arc<Vec<usize>>,
+    /// Folder playlists, rebuilt when the library generation changes.
+    folders: Arc<Vec<FolderNode>>,
+    folders_gen: Option<u64>,
 }
 
 pub struct LibraryPanel {
@@ -111,6 +121,8 @@ pub struct LibraryPanel {
     /// Tracks waiting for "add to playlist" (shows the picker overlay).
     picker: Option<Vec<PathBuf>>,
     renaming: Option<Entity<TextField>>,
+    /// Expanded folders in the folder-playlist tree.
+    expanded: std::collections::HashSet<PathBuf>,
     scroll: UniformListScrollHandle,
     _subs: Vec<Subscription>,
 }
@@ -148,7 +160,7 @@ impl LibraryPanel {
         ];
         Self {
             store,
-            tab: Tab::Albums,
+            tab: Tab::Playlists,
             detail: None,
             search,
             query: String::new(),
@@ -156,6 +168,7 @@ impl LibraryPanel {
             current: None,
             picker: None,
             renaming: None,
+            expanded: Default::default(),
             scroll: UniformListScrollHandle::new(),
             _subs: subs,
         }
@@ -596,7 +609,108 @@ impl LibraryPanel {
             .into_any_element()
     }
 
+    fn folder_nodes(&mut self, cx: &App) -> Arc<Vec<FolderNode>> {
+        let store = self.store.read(cx);
+        if self.cache.folders_gen != Some(store.generation) {
+            let lib = &store.library;
+            self.cache.folders =
+                Arc::new(folder_playlists(lib.tracks.iter().map(|t| t.path.as_path()), &store.dirs));
+            self.cache.folders_gen = Some(store.generation);
+        }
+        self.cache.folders.clone()
+    }
+
+    /// Folder playlists as a collapsible tree (termusic style).
+    fn folder_section(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let t = cx.theme().clone();
+        let m = t.metrics();
+        let nodes = self.folder_nodes(cx);
+        let mut list = div().flex().flex_col();
+        // A node is shown when every ancestor folder in the tree is expanded.
+        let mut hidden_below: Option<usize> = None;
+        for (i, n) in nodes.iter().enumerate() {
+            if let Some(d) = hidden_below {
+                if n.depth > d {
+                    continue;
+                }
+                hidden_below = None;
+            }
+            let open = self.expanded.contains(&n.path);
+            if n.has_children && !open {
+                hidden_below = Some(n.depth);
+            }
+            let path = n.path.clone();
+            let toggle_path = n.path.clone();
+            let tracks = n.tracks.clone();
+            let s = self.store.clone();
+            let chevron = if n.has_children {
+                div()
+                    .id(("fold", i))
+                    .w(px(14.))
+                    .flex_none()
+                    .text_size(m.text_xs)
+                    .text_color(t.text_faint)
+                    .cursor_pointer()
+                    .child(if open { "▾" } else { "▸" })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if !this.expanded.remove(&toggle_path) {
+                            this.expanded.insert(toggle_path.clone());
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            } else {
+                div().w(px(14.)).flex_none().into_any_element()
+            };
+            list = list.child(
+                div()
+                    .id(("folder", i))
+                    .group("folder-row")
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .pl(px(6. + 16. * n.depth as f32))
+                    .pr(px(6.))
+                    .h(px(30.))
+                    .rounded(m.radius_small)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.surface_hover))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open(Detail::Folder(path.clone()), cx)))
+                    .child(chevron)
+                    .child(Icon::Disk.el().size(px(13.)).text_color(t.text_muted))
+                    .child(div().flex_1().min_w_0().truncate().text_size(m.text_sm).child(n.name.clone()))
+                    .child(
+                        div()
+                            .text_size(m.text_xs)
+                            .text_color(t.text_faint)
+                            .child(plural(n.tracks.len(), "song")),
+                    )
+                    .child(
+                        div().invisible().group_hover("folder-row", |s| s.visible()).child(
+                            tool_button(("fplay", i), Icon::Play, px(12.), false, "Play folder", cx)
+                                .on_click(move |_, _, cx| s.read(cx).play_paths(tracks.clone(), 0)),
+                        ),
+                    ),
+            );
+        }
+        let heading =
+            |text: &'static str| div().pt(px(4.)).text_size(m.text_xs).text_color(t.text_faint).child(text);
+        let mut section = div().flex().flex_col().gap(px(2.)).child(heading("FOLDERS"));
+        if nodes.is_empty() {
+            section = section.child(
+                div()
+                    .py(px(6.))
+                    .text_size(m.text_sm)
+                    .text_color(t.text_faint)
+                    .child("Folders inside your music folders show up here as playlists."),
+            );
+        }
+        section.child(list).child(heading("YOUR PLAYLISTS"))
+    }
+
     fn playlists(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let folders = self.folder_section(cx);
         let t = cx.theme().clone();
         let m = t.metrics();
         let store = self.store.read(cx);
@@ -653,6 +767,7 @@ impl LibraryPanel {
             .flex()
             .flex_col()
             .gap(px(6.))
+            .child(folders)
             .child(
                 div()
                     .flex()
@@ -754,6 +869,22 @@ impl LibraryPanel {
                 parts.push(plural(g.tracks.len(), "song"));
                 parts.push(minutes(g.duration));
                 (g.name.clone(), parts.join(" · "), g.art.clone(), lib.paths(&g.tracks), None)
+            }
+            Detail::Folder(dir) => {
+                let nodes = self.cache.folders.clone();
+                let Some(n) = nodes.iter().find(|n| &n.path == dir) else {
+                    self.detail = None;
+                    return div().into_any_element();
+                };
+                let dur: Duration = n.tracks.iter().filter_map(|t| lib.get(t)).map(Track::duration).sum();
+                let art = n.tracks.iter().find_map(|t| lib.get(t).and_then(|t| t.art.clone()));
+                (
+                    n.name.clone(),
+                    format!("Folder · {} · {}", plural(n.tracks.len(), "song"), minutes(dur)),
+                    art,
+                    n.tracks.clone(),
+                    None,
+                )
             }
             Detail::Playlist(file) => {
                 let Some(p) = store.playlists.iter().find(|p| &p.file == file) else {
