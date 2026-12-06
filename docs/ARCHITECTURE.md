@@ -28,10 +28,11 @@ crates/
   vantage-player   Music library + playback  (workstream: Music Player)
   vantage-audio    Capture + visualisation   (workstream: Audio Visualisation)
   vantage-desktop  D-Bus/KDE controls        (workstream: Linux & KDE Integration)
+  vantage-control  CPU/GPU tuning: tuned, GameMode, affinity, MangoHud, LACT (Lead; see docs/CONTROL-RESEARCH.md)
   vantage-app      Binary: windows, dashboard grid, mini window, toolbar (Lead + UI/UX)
 ```
 
-Dependency direction is strictly downward: `app → {sysmon, player, audio, desktop} → ui → core`.
+Dependency direction is strictly downward: `app → {sysmon, player, audio, desktop, control} → ui → core`.
 Feature crates **never depend on each other**; they talk through the bus.
 
 ## Shared contracts
@@ -110,6 +111,12 @@ or the shared contracts needs the lead thread. New dependencies go in the root
   Bluetooth (BlueZ), power profiles; packaging (RPM spec / Flatpak manifest);
   Steam game detection. Never call `sudo`/`pkexec` silently; show privileged
   actions as such.
+* **CPU/GPU control** — `vantage-control` (panels `control.cpu`, `control.gpu`,
+  `control.gaming`). Tier 1: tuned profiles over D-Bus, GameMode register by
+  PID, `sched_setaffinity` on own processes, read-only cpufreq/amdgpu sysfs,
+  MangoHud CSV summaries. Tier 2: LACT daemon socket (`/run/lactd.sock`) for
+  GPU power cap, perf level and fan presets; every change goes through LACT's
+  5-second confirm window (Keep/Revert, auto-revert). No own root helper.
 
 ## Conventions
 

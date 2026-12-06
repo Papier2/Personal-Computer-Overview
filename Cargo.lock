@@ -6850,6 +6850,7 @@ dependencies = [
  "gpui",
  "log",
  "vantage-audio",
+ "vantage-control",
  "vantage-core",
  "vantage-desktop",
  "vantage-player",
@@ -6871,6 +6872,23 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "vantage-core",
  "vantage-ui",
+]
+
+[[package]]
+name = "vantage-control"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dirs 6.0.0",
+ "flume",
+ "gpui",
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+ "vantage-core",
+ "vantage-ui",
+ "zbus",
 ]
 
 [[package]]

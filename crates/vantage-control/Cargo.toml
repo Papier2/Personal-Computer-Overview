@@ -1,0 +1,19 @@
+[package]
+name = "vantage-control"
+description = "CPU/GPU control: tuned profiles, GameMode, affinity, MangoHud, LACT GPU tuning."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gpui.workspace = true
+anyhow.workspace = true
+log.workspace = true
+flume.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+dirs.workspace = true
+zbus.workspace = true
+libc.workspace = true
+vantage-core.workspace = true
+vantage-ui.workspace = true

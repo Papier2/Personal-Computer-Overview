@@ -20,3 +20,4 @@ vantage-sysmon.workspace = true
 vantage-player.workspace = true
 vantage-audio.workspace = true
 vantage-desktop.workspace = true
+vantage-control.workspace = true

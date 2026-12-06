@@ -25,6 +25,7 @@ fn main() {
         vantage_player::init(cx);
         vantage_audio::init(cx);
         vantage_desktop::init(cx);
+        vantage_control::init(cx);
 
         // `vantage --dashboard` / `vantage --mini` override the saved mode.
         let forced = std::env::args().skip(1).find_map(|a| match a.as_str() {

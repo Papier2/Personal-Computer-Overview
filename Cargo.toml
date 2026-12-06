@@ -47,6 +47,7 @@ vantage-sysmon = { path = "crates/vantage-sysmon" }
 vantage-player = { path = "crates/vantage-player" }
 vantage-audio = { path = "crates/vantage-audio" }
 vantage-desktop = { path = "crates/vantage-desktop" }
+vantage-control = { path = "crates/vantage-control" }
 
 [profile.release]
 lto = "thin"

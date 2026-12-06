@@ -135,6 +135,9 @@ fn monitor() -> Layout {
             ("sysmon.sensors", 1, 1),
             ("desktop.power", 1, 1),
             ("desktop.devices", 1, 1),
+            ("control.cpu", 1, 2),
+            ("control.gpu", 1, 2),
+            ("control.gaming", 1, 2),
             ("sysmon.processes", 3, 3),
         ]),
     }
@@ -161,8 +164,10 @@ fn gaming() -> Layout {
         density: Density::Compact,
         panels: slots(&[
             ("desktop.gaming", 1, 2),
+            ("control.gaming", 1, 2),
             ("sysmon.cpu", 1, 1),
             ("sysmon.gpu", 1, 1),
+            ("control.gpu", 1, 2),
             ("sysmon.memory", 1, 1),
             ("sysmon.network", 1, 1),
             ("player.now_playing", 1, 1),
@@ -188,6 +193,9 @@ fn wall() -> Layout {
             ("desktop.controls", 1, 2),
             ("audio.wave", 2, 1),
             ("sysmon.sensors", 1, 1),
+            ("control.cpu", 1, 2),
+            ("control.gpu", 1, 2),
+            ("control.gaming", 1, 2),
         ]),
     }
 }
