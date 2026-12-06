@@ -178,22 +178,29 @@ pub fn folder_art(dir: &Path) -> Option<PathBuf> {
     best.map(|(_, p)| p)
 }
 
-/// All audio files under `dirs`, skipping hidden entries. Doesn't follow
-/// directory symlinks (avoids loops); file symlinks are fine.
+/// All audio files under `dirs` (any depth), skipping hidden entries.
+/// Directory symlinks are followed (music often lives on another drive and is
+/// linked into ~/Music); each real directory is visited once, so link loops
+/// can't hang the scan.
 pub fn find_audio_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let mut stack: Vec<PathBuf> = dirs.to_vec();
     while let Some(dir) = stack.pop() {
+        let real = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+        if !seen.insert(real) {
+            continue;
+        }
         let Ok(rd) = fs::read_dir(&dir) else { continue };
         for entry in rd.flatten() {
             if entry.file_name().to_string_lossy().starts_with('.') {
                 continue;
             }
-            let Ok(ft) = entry.file_type() else { continue };
             let p = entry.path();
-            if ft.is_dir() {
+            // `Path::is_dir`/`is_file` follow symlinks; `file_type` doesn't.
+            if p.is_dir() {
                 stack.push(p);
-            } else if is_audio(&p) && (ft.is_file() || p.is_file()) {
+            } else if is_audio(&p) && p.is_file() {
                 out.push(p);
             }
         }
@@ -473,6 +480,26 @@ pub(crate) mod tests {
         assert!(is_audio(Path::new("x.mp3")));
         assert!(!is_audio(Path::new("cover.jpg")));
         assert!(!is_audio(Path::new("noext")));
+    }
+
+    #[test]
+    fn finds_nested_and_symlinked_folders() {
+        let root = std::env::temp_dir().join(format!("vantage-nested-{}", std::process::id()));
+        let outside = root.join("elsewhere").join("Album B");
+        let music = root.join("Music");
+        fs::create_dir_all(music.join("Artist A").join("Album A").join("CD1")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(music.join("Artist A").join("Album A").join("CD1").join("01.flac"), b"x").unwrap();
+        fs::write(outside.join("02.mp3"), b"x").unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere"), music.join("Linked")).unwrap();
+        // A loop must not hang or duplicate.
+        std::os::unix::fs::symlink(&music, music.join("Artist A").join("loop")).unwrap();
+        let mut found = find_audio_files(std::slice::from_ref(&music));
+        found.sort();
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().any(|p| p.ends_with("CD1/01.flac")));
+        assert!(found.iter().any(|p| p.ends_with("Linked/Album B/02.mp3")));
+        fs::remove_dir_all(root).ok();
     }
 
     #[test]
