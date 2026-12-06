@@ -121,6 +121,12 @@ pub struct AudioSettings {
     /// Visualiser frames per second while audio plays (10..=60). Every frame
     /// repaints the window, so lower values save CPU/GPU and compositor work.
     pub fps: u32,
+    /// Allow the microphone panel (`audio.mic`) to open the default input.
+    /// The mic is only opened while that panel is on the dashboard.
+    pub mic_enabled: bool,
+    /// Optional PipeWire node name of a specific input for the mic panel.
+    /// Empty = the default source.
+    pub mic_target: String,
 }
 
 impl Default for AudioSettings {
@@ -143,6 +149,8 @@ impl Default for AudioSettings {
             peaks: true,
             target: String::new(),
             fps: d.fps,
+            mic_enabled: true,
+            mic_target: String::new(),
         }
     }
 }

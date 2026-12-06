@@ -8,7 +8,7 @@
 //! FFT work happens on the analysis thread, which publishes only while there is
 //! something to show and exits when the GPUI side drops its receiver.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -103,7 +103,20 @@ pub fn spawn_analysis(
     initial: DspConfig,
     out: flume::Sender<Frame>,
 ) -> std::io::Result<std::thread::JoinHandle<()>> {
-    std::thread::Builder::new().name("vantage-audio-dsp".into()).spawn(move || {
+    spawn_analysis_until(ring, config, initial, out, Arc::new(AtomicBool::new(false)), "vantage-audio-dsp")
+}
+
+/// Like [`spawn_analysis`], but also exits once `stop` is set. Used for the
+/// microphone, whose capture only runs while its panel is shown.
+pub fn spawn_analysis_until(
+    ring: Arc<SampleRing>,
+    config: flume::Receiver<DspConfig>,
+    initial: DspConfig,
+    out: flume::Sender<Frame>,
+    stop: Arc<AtomicBool>,
+    name: &str,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new().name(name.into()).spawn(move || {
         let mut tick = initial.frame_interval();
         let mut analyzer = Analyzer::new(initial, ring.rate());
         let mut buf = Vec::with_capacity(SampleRing::CAPACITY);
@@ -119,6 +132,9 @@ pub fn spawn_analysis(
                 next = now; // fell behind (suspend etc.): don't try to catch up
             }
 
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
             match config.try_recv() {
                 Ok(cfg) => {
                     // Drain to the newest config.
@@ -196,6 +212,18 @@ mod tests {
         let f = rx.recv_timeout(Duration::from_secs(2)).expect("a frame while audio is fresh");
         assert_eq!(f.bars.len(), 48);
         drop(rx);
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn analysis_thread_exits_on_stop() {
+        let ring = SampleRing::new();
+        let (_cfg_tx, cfg_rx) = flume::unbounded();
+        let (tx, _rx) = flume::unbounded();
+        let stop = Arc::new(AtomicBool::new(false));
+        let h = spawn_analysis_until(ring, cfg_rx, DspConfig::default(), tx, stop.clone(), "t").unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        stop.store(true, Ordering::Relaxed);
         h.join().unwrap();
     }
 }

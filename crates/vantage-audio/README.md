@@ -29,6 +29,7 @@ PipeWire stream (capture.rs) ─▶ SampleRing ─▶ analysis thread @`fps` Hz,
 | `audio.spectrum` | Bars | hover: style, gradient, sensitivity −/+, Auto/Fixed |
 | `audio.wave` | Scope | oscilloscope |
 | `audio.compact` | Mirrored | no controls, ≤24 bars; for the mini-player |
+| `audio.mic` | Mirrored | spectrum of the default microphone (see below) |
 
 Styles: **Bars** (peak caps), **Mirrored**, **Curve**, **Wave packet** (bass in
 the centre, treble to both edges, mirrored and tapered), **Scope**.
@@ -50,8 +51,19 @@ if let Some(p) = PanelRegistry::get(cx, "audio.compact") { let view = (p.build)(
 (`["#22d3ee", ...]`), `peaks`, `target` (PipeWire node name to capture instead
 of the default output), `fps` (30; 10–60, the visualiser frame rate while audio
 plays: each frame repaints the window, so lower values mean less CPU/GPU and
-compositor work). Everything applies live except `enabled` and `target`,
-which take effect on restart.
+compositor work). `mic_enabled` (true), `mic_target` (input node name;
+empty = default microphone). Everything applies live, including source changes.
+
+## Microphone panel
+
+`audio.mic` runs its own capture of the default PipeWire source (no
+`stream.capture.sink`, so WirePlumber links it to the default microphone). It
+is a normal user-session recording stream: no root, and KDE shows its usual
+"microphone in use" indicator. The stream is opened **only while the panel is
+visible on the dashboard** and closed within ~200 ms of hiding it; it never
+writes to the bus, so audio-reactive colours keep following the speakers. Not
+in any preset: add it with `+`. Check it headless with
+`cargo run -p vantage-audio --example probe -- 5 --mic`.
 
 ## Checking capture without the GUI
 
