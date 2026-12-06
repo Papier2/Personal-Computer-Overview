@@ -26,6 +26,15 @@ fn main() {
         vantage_audio::init(cx);
         vantage_desktop::init(cx);
 
+        // `vantage --dashboard` / `vantage --mini` override the saved mode.
+        let forced = std::env::args().skip(1).find_map(|a| match a.as_str() {
+            "--dashboard" => Some(ViewMode::Dashboard),
+            "--mini" => Some(ViewMode::Mini),
+            _ => None,
+        });
+        if let Some(mode) = forced {
+            Settings::update(cx, |c| c.window.mode = mode);
+        }
         match Settings::get(cx).window.mode {
             ViewMode::Dashboard => windows::open_dashboard(cx),
             ViewMode::Mini => windows::open_mini(cx),

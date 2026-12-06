@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyView, App, AppContext as _, ClickEvent, Context, Div, ElementId, FontWeight, Hsla, IntoElement,
-    ParentElement, Pixels, Render, SharedString, Stateful, Styled, Window, div, prelude::*, px, relative,
+    MouseButton, ParentElement, Pixels, Render, SharedString, Stateful, Styled, Window, div, prelude::*, px,
+    relative,
 };
 
 use crate::icons::Icon;
@@ -93,6 +94,10 @@ pub fn icon_button(id: impl Into<ElementId>, icon: Icon, size: Pixels, cx: &App)
         .text_color(t.text_muted)
         .cursor_pointer()
         .hover(|s| s.bg(t.surface_hover).text_color(t.text))
+        // Keep the press from reaching a draggable parent (the borderless
+        // mini window starts a window move on mouse-down, which would
+        // otherwise swallow the click).
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(icon.el().size(size).text_color(t.text_muted))
 }
 

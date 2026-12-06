@@ -44,8 +44,9 @@ default. Works on Wayland and X11.
   width / height, ✕ to hide, **+** to add hidden panels, ▦ to switch presets.
 * **Narrow windows reflow** to fewer columns automatically.
 * **Graphs:** hover for the exact value.
-* **Mini-player:** borderless card, drag it anywhere, hover for ⤢ (back to
-  dashboard). To keep it above other windows on KDE Wayland, right-click its
+* **Mini-player:** borderless card, drag it anywhere. Double-click it (or
+  hover → ⤢) to go back to the dashboard. `vantage --dashboard` always starts
+  in the dashboard. To keep it above other windows on KDE Wayland, right-click its
   taskbar entry → More → Keep Above Others (or add a KWin window rule for
   window class `vantage-mini`).
 

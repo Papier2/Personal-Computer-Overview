@@ -83,7 +83,14 @@ impl Render for MiniWindow {
             .text_color(t.text)
             .text_size(m.text_md)
             // Drag the whole card to move the window (it has no title bar).
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+            // Double-click anywhere opens the dashboard again.
+            .on_mouse_down(MouseButton::Left, |e, window, cx| {
+                if e.click_count >= 2 {
+                    crate::windows::switch_to(ViewMode::Dashboard, window, cx);
+                } else {
+                    window.start_window_move();
+                }
+            })
             .when(!bars.is_empty(), |d| {
                 let color = t.accent;
                 d.child(

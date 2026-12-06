@@ -26,6 +26,12 @@ pub const PRESETS: &[LayoutPreset] = &[
         build: overview,
     },
     LayoutPreset {
+        id: "portrait_top",
+        name: "Portrait top",
+        description: "Four columns, four short rows: fits the top third of a vertical monitor.",
+        build: portrait_top,
+    },
+    LayoutPreset {
         id: "compact",
         name: "Compact",
         description: "Two narrow columns for a small floating window.",
@@ -76,6 +82,28 @@ fn overview() -> Layout {
             ("sysmon.system", 1, 1),
             ("desktop.controls", 1, 2),
             ("sysmon.processes", 2, 2),
+        ]),
+    }
+}
+
+/// For a vertical (portrait) second monitor where only the top third is
+/// reserved for Vantage (e.g. 1080×640 of a 1080×1920 screen): everything
+/// important fits in 4 compact rows; processes are below the fold.
+fn portrait_top() -> Layout {
+    Layout {
+        columns: 4,
+        density: Density::Compact,
+        panels: slots(&[
+            ("sysmon.cpu", 2, 1),
+            ("player.now_playing", 2, 1),
+            ("sysmon.gpu", 1, 1),
+            ("sysmon.memory", 1, 1),
+            ("audio.spectrum", 2, 1),
+            ("player.library", 2, 2),
+            ("player.queue", 1, 2),
+            ("sysmon.network", 1, 1),
+            ("sysmon.disks", 1, 1),
+            ("sysmon.processes", 4, 2),
         ]),
     }
 }
