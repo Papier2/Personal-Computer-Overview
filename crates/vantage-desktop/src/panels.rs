@@ -73,7 +73,15 @@ impl DesktopPanel {
 impl Drop for DesktopPanel {
     fn drop(&mut self) {
         let c = if self.kind == Kind::Gaming { &self.vis.gaming } else { &self.vis.controls };
-        let _ = c.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
+        // Saturating decrement. (`fetch_update` is deprecated on newer Rust in
+        // favour of `try_update`, which older toolchains don't have.)
+        let mut cur = c.load(Ordering::Relaxed);
+        while cur > 0 {
+            match c.compare_exchange_weak(cur, cur - 1, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => break,
+                Err(actual) => cur = actual,
+            }
+        }
     }
 }
 
