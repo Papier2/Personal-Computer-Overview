@@ -43,6 +43,9 @@ pub struct DspConfig {
     pub monstercat: f32,
     /// Points in the published waveform.
     pub waveform_points: usize,
+    /// Analysis (and so repaint) rate while audio plays, 10..=60 Hz. Motion
+    /// is time-based, so this changes smoothness, not speed.
+    pub fps: u32,
 }
 
 impl Default for DspConfig {
@@ -57,6 +60,7 @@ impl Default for DspConfig {
             gravity: 1.0,
             monstercat: 0.0,
             waveform_points: 256,
+            fps: 30,
         }
     }
 }
@@ -73,7 +77,13 @@ impl DspConfig {
         self.gravity = self.gravity.clamp(0.0, 10.0);
         self.monstercat = self.monstercat.clamp(0.0, 10.0);
         self.waveform_points = self.waveform_points.clamp(16, 2048);
+        self.fps = self.fps.clamp(10, 60);
         self
+    }
+
+    /// Time between analysis frames.
+    pub fn frame_interval(&self) -> std::time::Duration {
+        std::time::Duration::from_secs_f64(1.0 / f64::from(self.fps.clamp(10, 60)))
     }
 }
 

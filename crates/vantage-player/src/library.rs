@@ -135,7 +135,64 @@ pub fn read_track(path: &Path, art_dir: &Path) -> Track {
     if t.art.is_none() {
         t.art = path.parent().and_then(folder_art);
     }
+    t.art = t.art.map(|a| shrink_art(&a, art_dir));
     t
+}
+
+/// Longest side, in pixels, of the art the UI loads. GPUI decodes an image at
+/// full size and keeps it for the life of the app, so a 3000 px cover shown as
+/// a 26 px thumbnail would otherwise cost ~36 MB of RAM (plus GPU memory).
+/// 512 px still covers the largest place art is drawn, HiDPI included.
+pub const ART_MAX_PX: u32 = 512;
+
+/// Returns `src` if it is already at most [`ART_MAX_PX`] (or can't be read),
+/// else a downscaled copy cached in `art_dir`, made once.
+fn shrink_art(src: &Path, art_dir: &Path) -> PathBuf {
+    try_shrink_art(src, art_dir).unwrap_or_else(|| src.to_path_buf())
+}
+
+fn try_shrink_art(src: &Path, art_dir: &Path) -> Option<PathBuf> {
+    let (w, h) = image::ImageReader::open(src).ok()?.with_guessed_format().ok()?.into_dimensions().ok()?;
+    if w.max(h) <= ART_MAX_PX {
+        return None;
+    }
+    let (mtime, size) = stat(src)?;
+    let mut key = src.as_os_str().as_encoded_bytes().to_vec();
+    key.extend_from_slice(&mtime.to_le_bytes());
+    key.extend_from_slice(&size.to_le_bytes());
+    let stem = format!("{:016x}-{ART_MAX_PX}", fnv1a(&key));
+    for ext in ["jpg", "png"] {
+        let p = art_dir.join(format!("{stem}.{ext}"));
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    let img = image::ImageReader::open(src).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    let small = img.thumbnail(ART_MAX_PX, ART_MAX_PX);
+    fs::create_dir_all(art_dir).ok()?;
+    let (path, tmp) = if small.color().has_alpha() {
+        (art_dir.join(format!("{stem}.png")), art_dir.join(format!("{stem}.png.part")))
+    } else {
+        (art_dir.join(format!("{stem}.jpg")), art_dir.join(format!("{stem}.jpg.part")))
+    };
+    let written = (|| -> image::ImageResult<()> {
+        let mut out = std::io::BufWriter::new(fs::File::create(&tmp)?);
+        if small.color().has_alpha() {
+            small.write_to(&mut out, image::ImageFormat::Png)?;
+        } else {
+            let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90);
+            small.to_rgb8().write_with_encoder(enc)?;
+        }
+        std::io::Write::flush(&mut out)?;
+        Ok(())
+    })();
+    if let Err(e) = written {
+        log::debug!("downscaling art {}: {e}", src.display());
+        let _ = fs::remove_file(&tmp);
+        return None;
+    }
+    fs::rename(&tmp, &path).ok()?;
+    Some(path)
 }
 
 /// Writes art bytes to `art_dir/<hash>.<ext>` once and returns the path.
@@ -219,12 +276,22 @@ pub fn scan(
     let files = find_audio_files(dirs);
     let total = files.len();
     let mut tracks = Vec::with_capacity(total);
+    // Cached entries from before art was downscaled point at full-size images;
+    // map each distinct art file once per scan.
+    let mut shrunk: HashMap<PathBuf, PathBuf> = HashMap::new();
     for (i, path) in files.into_iter().enumerate() {
         let cached = cache
             .get(&path)
             .filter(|c| stat(&path) == Some((c.mtime, c.size)) && c.art.as_ref().is_none_or(|a| a.exists()));
         tracks.push(match cached {
-            Some(c) => c.clone(),
+            Some(c) => {
+                let mut t = c.clone();
+                if let Some(a) = t.art.take() {
+                    let small = shrunk.entry(a).or_insert_with_key(|a| shrink_art(a, art_dir));
+                    t.art = Some(small.clone());
+                }
+                t
+            }
             None => read_track(&path, art_dir),
         });
         if i % 64 == 0 {
@@ -539,6 +606,30 @@ pub(crate) mod tests {
         let b = cache_art(b"same", "jpg", &dir).unwrap();
         assert_eq!(a, b);
         assert_eq!(fs::read(&a).unwrap(), b"same");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn large_art_is_downscaled_once_small_art_kept() {
+        let dir = std::env::temp_dir().join(format!("vantage-shrink-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let big = dir.join("cover.png");
+        image::RgbImage::from_pixel(1200, 800, image::Rgb([200, 40, 90])).save(&big).unwrap();
+        let small = dir.join("small.png");
+        image::RgbImage::from_pixel(300, 300, image::Rgb([1, 2, 3])).save(&small).unwrap();
+        let art_dir = dir.join("art");
+
+        let a = shrink_art(&big, &art_dir);
+        assert_ne!(a, big);
+        assert!(a.starts_with(&art_dir));
+        let (w, h) = image::image_dimensions(&a).unwrap();
+        assert_eq!((w, h), (ART_MAX_PX, ART_MAX_PX * 2 / 3));
+        // Reused, and idempotent on its own output.
+        assert_eq!(shrink_art(&big, &art_dir), a);
+        assert_eq!(shrink_art(&a, &art_dir), a);
+        // Small or unreadable images are left alone.
+        assert_eq!(shrink_art(&small, &art_dir), small);
+        assert_eq!(shrink_art(&dir.join("missing.jpg"), &art_dir), dir.join("missing.jpg"));
         fs::remove_dir_all(&dir).ok();
     }
 }

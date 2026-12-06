@@ -5,7 +5,7 @@ CAVA-style audio visualiser for Vantage. Owned by the Audio Visualisation workst
 ## How it works
 
 ```
-PipeWire stream (capture.rs) ─▶ SampleRing ─▶ analysis thread @60 Hz (engine.rs + dsp.rs) ─▶ AudioStore ─▶ Bus + views
+PipeWire stream (capture.rs) ─▶ SampleRing ─▶ analysis thread @`fps` Hz, default 30 (engine.rs + dsp.rs) ─▶ AudioStore ─▶ Bus + views
 ```
 
 * **Capture**: one PipeWire input stream with `stream.capture.sink = true`, so
@@ -48,7 +48,9 @@ if let Some(p) = PanelRegistry::get(cx, "audio.compact") { let view = (p.build)(
 `auto_sensitivity` (true), `smoothing` (0.45), `gravity` (1.0), `monstercat`
 (0), `style`, `styles` (per panel), `gradient`, `custom_gradient`
 (`["#22d3ee", ...]`), `peaks`, `target` (PipeWire node name to capture instead
-of the default output). Everything applies live except `enabled` and `target`,
+of the default output), `fps` (30; 10–60, the visualiser frame rate while audio
+plays: each frame repaints the window, so lower values mean less CPU/GPU and
+compositor work). Everything applies live except `enabled` and `target`,
 which take effect on restart.
 
 ## Checking capture without the GUI

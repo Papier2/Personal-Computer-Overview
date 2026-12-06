@@ -2,7 +2,7 @@
 //! workstream.
 //!
 //! * [`capture`] – PipeWire stream on the default output's monitor (no root).
-//! * [`engine`]  – sample ring + 60 Hz analysis thread.
+//! * [`engine`]  – sample ring + analysis thread (`fps` setting, default 30 Hz).
 //! * [`dsp`]     – GUI-free FFT/smoothing/auto-gain/waveform (unit-tested).
 //! * [`view`]    – the drawing: five styles, palettes, peak caps, hover controls.
 //! * [`settings`] – `[modules.audio]` schema.

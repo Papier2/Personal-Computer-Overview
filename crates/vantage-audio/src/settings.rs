@@ -118,6 +118,9 @@ pub struct AudioSettings {
     /// Optional PipeWire node name to capture instead of the default output,
     /// e.g. a specific sink or an app's stream. Empty = default output.
     pub target: String,
+    /// Visualiser frames per second while audio plays (10..=60). Every frame
+    /// repaints the window, so lower values save CPU/GPU and compositor work.
+    pub fps: u32,
 }
 
 impl Default for AudioSettings {
@@ -139,6 +142,7 @@ impl Default for AudioSettings {
             custom_gradient: vec!["#22d3ee".into(), "#7c6cff".into(), "#f472b6".into()],
             peaks: true,
             target: String::new(),
+            fps: d.fps,
         }
     }
 }
@@ -156,6 +160,7 @@ impl AudioSettings {
             smoothing: self.smoothing,
             gravity: self.gravity,
             monstercat: self.monstercat,
+            fps: self.fps,
             ..DspConfig::default()
         }
         .sanitized()
@@ -197,5 +202,15 @@ mod tests {
         let s = AudioSettings { bars: 0, low_hz: -5.0, sensitivity: f32::NAN, ..Default::default() };
         let d = s.dsp();
         assert!(d.bars >= 4 && d.low_hz >= 10.0 && d.sensitivity == 1.0);
+    }
+
+    #[test]
+    fn fps_defaults_and_clamps() {
+        let s: AudioSettings = toml::from_str("").unwrap();
+        assert_eq!(s.fps, 30);
+        assert_eq!(AudioSettings { fps: 0, ..Default::default() }.dsp().fps, 10);
+        assert_eq!(AudioSettings { fps: 240, ..Default::default() }.dsp().fps, 60);
+        let s: AudioSettings = toml::from_str("fps = 45").unwrap();
+        assert_eq!(s.dsp().fps, 45);
     }
 }

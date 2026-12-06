@@ -1,7 +1,7 @@
 //! Threads that turn captured samples into frames.
 //!
 //! ```text
-//!  PipeWire thread ──push──▶ SampleRing ◀──read── analysis thread (60 Hz) ──flume──▶ GPUI task ──▶ Bus
+//!  PipeWire thread ──push──▶ SampleRing ◀──read── analysis thread (`fps`, default 30 Hz) ──flume──▶ GPUI task ──▶ Bus
 //! ```
 //!
 //! The capture side only copies samples (downmixed to mono) into the ring; all
@@ -91,7 +91,9 @@ impl SampleRing {
     }
 }
 
-/// Runs the analyser at ~60 Hz until `out` is disconnected.
+/// Runs the analyser at `DspConfig::fps` (default 30 Hz) until `out` is
+/// disconnected. Each published frame repaints the window, so the rate is the
+/// visualiser's frame rate.
 ///
 /// Frames are sent while audio is active, plus one final resting frame when it
 /// stops, so idle CPU use is a timer tick and a lock.
@@ -102,7 +104,7 @@ pub fn spawn_analysis(
     out: flume::Sender<Frame>,
 ) -> std::io::Result<std::thread::JoinHandle<()>> {
     std::thread::Builder::new().name("vantage-audio-dsp".into()).spawn(move || {
-        let tick = Duration::from_micros(16_667);
+        let mut tick = initial.frame_interval();
         let mut analyzer = Analyzer::new(initial, ring.rate());
         let mut buf = Vec::with_capacity(SampleRing::CAPACITY);
         let mut was_active = false;
@@ -121,6 +123,7 @@ pub fn spawn_analysis(
                 Ok(cfg) => {
                     // Drain to the newest config.
                     let cfg = config.try_iter().last().unwrap_or(cfg);
+                    tick = cfg.frame_interval();
                     analyzer.set_config(cfg);
                 }
                 Err(flume::TryRecvError::Disconnected) => return,
