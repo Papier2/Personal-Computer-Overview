@@ -12,8 +12,8 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyView, App, ClickEvent, Context, CursorStyle, DragMoveEvent, FontWeight, IntoElement, ParentElement,
-    Pixels, Point, Render, SharedString, Stateful, Styled, Window, div, prelude::*, px,
+    AnyView, App, ClickEvent, Context, CursorStyle, DragMoveEvent, FontWeight, IntoElement, MouseButton,
+    ParentElement, Pixels, Point, Render, SharedString, Stateful, Styled, Window, div, prelude::*, px,
 };
 use vantage_core::config::{ThemeMode, ViewMode};
 use vantage_core::layout::{Density, MAX_ROW_SPAN};
@@ -27,7 +27,17 @@ use vantage_ui::{ActiveTheme, Icon, PanelDescriptor, PanelRegistry, Settings, Ui
 const LIBRARY_PANEL: &str = "player.library";
 
 const MIN_COLUMN_WIDTH: f32 = 230.0;
-const TOOLBAR_HEIGHT: f32 = 30.0;
+
+/// Slim title/tool bar: (bar height, icon size) per density.
+fn toolbar_metrics(density: Density) -> (f32, f32) {
+    match density {
+        Density::Compact => (24.0, 12.0),
+        Density::Comfortable => (28.0, 13.0),
+    }
+}
+
+/// Below this window width the toolbar drops the app name (the dot stays).
+const TOOLBAR_NAME_MIN_WIDTH: f32 = 340.0;
 
 pub struct Dashboard {
     views: HashMap<SharedString, AnyView>,
@@ -124,39 +134,60 @@ impl Dashboard {
         Some(view)
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Slim bar: app dot/name (or the focused panel) on the left, icon
+    /// buttons on the right. Mouse-down on empty space moves the window and a
+    /// double-click maximizes; every button stops mouse-down propagation
+    /// (`icon_button` does) so clicks still land.
+    fn toolbar(&self, window_width: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
         let m = t.metrics();
+        let (bar_h, icon) = toolbar_metrics(t.density);
         let editing = self.editing;
         let accent = t.accent;
-        let tb = |id: &'static str, icon: Icon, tip: &'static str, cx: &mut Context<Self>| {
-            icon_button(id, icon, px(14.), cx).tooltip(tooltip(tip))
+        let tb = move |id: &'static str, ic: Icon, tip: &'static str, cx: &mut Context<Self>| {
+            icon_button(id, ic, px(icon), cx).tooltip(tooltip(tip))
         };
         let active = |b: Stateful<gpui::Div>, on: bool| if on { b.bg(accent.opacity(0.2)) } else { b };
+        let focused_title =
+            self.focused.clone().map(|id| PanelRegistry::get(cx, &id).map(|p| p.title).unwrap_or_default());
+        let show_name = window_width >= TOOLBAR_NAME_MIN_WIDTH;
 
         div()
+            .id("toolbar")
             .flex()
             .flex_none()
             .items_center()
-            .h(px(TOOLBAR_HEIGHT))
+            .h(px(bar_h))
             .px(m.gap)
-            .gap(px(2.))
-            .child(div().size(px(8.)).rounded_full().bg(t.accent).mr(px(6.)))
-            .child(
-                div()
-                    .text_size(m.text_sm)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_muted)
-                    .child("Vantage"),
-            )
-            .when_some(self.focused.clone(), |d, id| {
-                let title = PanelRegistry::get(cx, &id).map(|p| p.title).unwrap_or_default();
+            .gap(px(1.))
+            .on_mouse_down(MouseButton::Left, |e, window, _| {
+                if e.click_count >= 2 {
+                    window.zoom_window();
+                } else {
+                    window.start_window_move();
+                }
+            })
+            .child(div().flex_none().size(px(6.)).rounded_full().bg(t.accent).mr(px(5.)))
+            .when(show_name, |d| {
                 d.child(
                     div()
-                        .text_size(m.text_sm)
+                        .flex_none()
+                        .text_size(m.text_xs)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(t.text_faint)
-                        .ml(px(6.))
-                        .child(format!("/ {title}")),
+                        .whitespace_nowrap()
+                        .child("Vantage"),
+                )
+            })
+            .when_some(focused_title, |d, title| {
+                d.child(
+                    div()
+                        .min_w_0()
+                        .text_size(m.text_xs)
+                        .text_color(t.text_muted)
+                        .ml(px(4.))
+                        .truncate()
+                        .child(if show_name { format!("/ {title}") } else { title.to_string() }),
                 )
             })
             .child(div().flex_1())
@@ -242,7 +273,7 @@ impl Dashboard {
         let mut menu = div()
             .id("add-menu")
             .absolute()
-            .top(px(TOOLBAR_HEIGHT + 2.))
+            .top(px(toolbar_metrics(t.density).0 + 2.))
             .right(px(8.))
             .w(px(220.))
             .p(px(4.))
@@ -551,7 +582,7 @@ impl Render for Dashboard {
             .font_family(t.font_family.clone())
             .text_color(t.text)
             .text_size(m.text_md)
-            .child(self.toolbar(cx))
+            .child(self.toolbar(f32::from(window.viewport_size().width), cx))
             .when(hint, |d| {
                 d.child(
                     div()

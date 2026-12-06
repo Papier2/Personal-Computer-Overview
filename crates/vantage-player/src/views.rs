@@ -8,20 +8,89 @@ use std::time::Duration;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable, FontWeight, ImageSource, IntoElement,
     ObjectFit, ParentElement, PathPromptOptions, Render, SharedString, Styled, StyledImage as _,
-    Subscription, UniformListScrollHandle, Window, div, img, prelude::*, px, uniform_list,
+    Subscription, UniformListScrollHandle, Window, div, img, prelude::*, px, relative, uniform_list,
 };
 use vantage_core::bus::PlayerCommand;
 use vantage_core::format;
-use vantage_ui::widgets::{mono, unavailable};
-use vantage_ui::{ActiveTheme, Icon};
+use vantage_core::layout::Density;
+use vantage_ui::widgets::{mono, tooltip, unavailable};
+use vantage_ui::{ActiveTheme, Icon, Measured};
 
 use crate::engine::{EngineMsg, EngineStatus};
 use crate::library::{FolderNode, Group, Library, Track, folder_playlists, plural};
 use crate::store::{PlayerStore, ScanState, repeat_label};
 use crate::ui::{FieldEvent, TextField, text_button, tool_button};
 
+/// Queue panel row height.
 const TRACK_ROW_H: f32 = 34.;
-const GROUP_ROW_H: f32 = 46.;
+
+/// How much room the library panel has, from its measured size (previous
+/// frame) and the theme density. Everything size-dependent goes through here
+/// so rows in one list always share one height.
+#[derive(Debug, Clone, Copy, Default)]
+struct Fit {
+    w: f32,
+    h: f32,
+    /// Compact density, or a panel too small for two-line rows.
+    dense: bool,
+}
+
+impl Fit {
+    /// Tabs get short labels, secondary text and wide buttons go.
+    fn narrow(self) -> bool {
+        self.w < 440.
+    }
+
+    /// Very narrow: drop even inline subtitles.
+    fn tiny(self) -> bool {
+        self.w < 300.
+    }
+
+    /// Not much height: smaller artwork, single-row actions.
+    fn short(self) -> bool {
+        self.h < 320.
+    }
+
+    fn track_h(self) -> f32 {
+        if self.dense { 24. } else { 34. }
+    }
+
+    fn group_h(self) -> f32 {
+        if self.dense { 28. } else { 46. }
+    }
+
+    /// Folder / playlist / source rows.
+    fn item_h(self, roomy: f32) -> f32 {
+        if self.dense { 24. } else { roomy }
+    }
+
+    fn search_w(self) -> f32 {
+        if self.w >= 620. { 150. } else { (self.w * 0.3).clamp(84., 130.) }
+    }
+
+    /// Folder-tree indent: smaller steps when dense, capped so deep trees
+    /// don't push names out of a narrow panel.
+    fn indent(self, depth: usize) -> f32 {
+        let (step, max_depth) = if self.dense || self.narrow() { (10., 3) } else { (16., 6) };
+        step * depth.min(max_depth) as f32
+    }
+}
+
+/// One line: `title` keeps up to 75% of the width, `sub` (muted, smaller)
+/// takes what's left; both end in an ellipsis.
+fn inline_title(title: impl IntoElement, sub: Option<String>, cx: &App) -> gpui::Div {
+    let t = cx.theme();
+    let m = t.metrics();
+    let row = div().flex_1().min_w_0().flex().items_baseline().gap(px(6.)).overflow_hidden();
+    let sub = sub.filter(|s| !s.is_empty());
+    let title = div().min_w_0().truncate().child(title);
+    match sub {
+        Some(sub) => row.child(title.flex_shrink_0().max_w(relative(0.75))).child(
+            div().flex_1().min_w_0().truncate().text_size(m.text_xs).text_color(t.text_muted).child(sub),
+        ),
+        None => row.child(title.flex_1()),
+    }
+}
 
 fn minutes(d: Duration) -> String {
     let m = (d.as_secs() + 30) / 60;
@@ -43,6 +112,17 @@ fn art_thumb(path: Option<&PathBuf>, size: f32, cx: &App) -> gpui::Div {
         Some(p) => d.child(img(ImageSource::from(p.clone())).size_full().object_fit(ObjectFit::Cover)),
         None => d.child(Icon::Music.el().size(px(size * 0.4)).text_color(t.text_faint)),
     }
+}
+
+/// "12 songs", or just "12" when narrow; never wraps.
+fn count_label(n: usize, fit: Fit, cx: &App) -> gpui::Div {
+    let t = cx.theme();
+    div()
+        .flex_none()
+        .whitespace_nowrap()
+        .text_size(t.metrics().text_xs)
+        .text_color(t.text_faint)
+        .child(if fit.narrow() { n.to_string() } else { plural(n, "song") })
 }
 
 // ======================================================================
@@ -71,6 +151,15 @@ impl Tab {
             Tab::Playlists => "Playlists",
             // Music folders the library scans (settings), not folder playlists.
             Tab::Folders => "Sources",
+        }
+    }
+
+    /// Label for a narrow tab bar.
+    fn short_label(self) -> &'static str {
+        match self {
+            Tab::Playlists => "Lists",
+            Tab::Folders => "Dirs",
+            other => other.label(),
         }
     }
 
@@ -124,6 +213,8 @@ pub struct LibraryPanel {
     /// Expanded folders in the folder-playlist tree.
     expanded: std::collections::HashSet<PathBuf>,
     scroll: UniformListScrollHandle,
+    size: Measured,
+    fit: Fit,
     _subs: Vec<Subscription>,
 }
 
@@ -170,6 +261,8 @@ impl LibraryPanel {
             renaming: None,
             expanded: Default::default(),
             scroll: UniformListScrollHandle::new(),
+            size: Measured::default(),
+            fit: Fit::default(),
             _subs: subs,
         }
     }
@@ -241,19 +334,68 @@ impl LibraryPanel {
         let track: Track = store.library.get(&path).cloned().unwrap_or_else(|| Track::from_path(&path));
         let is_current = self.current.as_ref() == Some(&path);
         let missing = store.library.get(&path).is_none();
+        let fit = self.fit;
         let lead = if show_art {
-            art_thumb(track.art.as_ref(), 26., cx)
+            art_thumb(track.art.as_ref(), if fit.dense { 18. } else { 26. }, cx)
         } else {
             div()
-                .w(px(22.))
+                .w(px(if fit.dense { 16. } else { 22. }))
                 .flex_none()
+                .whitespace_nowrap()
                 .text_size(m.text_xs)
                 .text_color(t.text_faint)
                 .font_family(t.mono_font_family.clone())
                 .child(track.track_no.map(|n| n.to_string()).unwrap_or_default())
         };
-        let sub =
-            if show_art { format!("{} · {}", track.artist, track.album) } else { track.artist.clone() };
+        let sub = if fit.dense && fit.narrow() {
+            // Inline next to the title: keep it short.
+            track.artist.clone()
+        } else if show_art {
+            format!("{} · {}", track.artist, track.album)
+        } else {
+            track.artist.clone()
+        };
+        let title_color = if is_current {
+            t.accent
+        } else if missing {
+            t.text_faint
+        } else {
+            t.text
+        };
+        let text = if fit.dense {
+            // Single line: title, then the artist muted and truncated.
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .text_size(m.text_sm)
+                .text_color(title_color)
+                .when(is_current, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .when(is_current, |d| d.child(Icon::Wave.el().flex_none().size(px(10.)).text_color(t.accent)))
+                .child(inline_title(track.title.clone(), (!fit.tiny()).then_some(sub), cx))
+        } else {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .text_size(m.text_sm)
+                        .text_color(title_color)
+                        .when(is_current, |d| d.font_weight(FontWeight::SEMIBOLD))
+                        .when(is_current, |d| {
+                            d.child(Icon::Wave.el().flex_none().size(px(11.)).text_color(t.accent))
+                        })
+                        .child(div().flex_1().min_w_0().truncate().child(track.title.clone())),
+                )
+                .child(div().text_size(m.text_xs).text_color(t.text_muted).truncate().child(sub))
+        };
         let list_for_click = list.clone();
         let store_e = self.store.clone();
         let p1 = path.clone();
@@ -304,45 +446,23 @@ impl LibraryPanel {
             .id(("track", ix))
             .group("track-row")
             .relative()
-            .h(px(TRACK_ROW_H))
+            .h(px(fit.track_h()))
             .w_full()
             .flex()
             .items_center()
-            .gap(px(8.))
-            .px(px(6.))
+            .gap(px(if fit.dense { 6. } else { 8. }))
+            .px(px(if fit.dense { 4. } else { 6. }))
+            .overflow_hidden()
             .rounded(m.radius_small)
             .cursor_pointer()
             .hover(|s| s.bg(t.surface_hover))
             .when(is_current, |d| d.bg(t.accent.opacity(0.12)))
             .on_click(move |_, _, cx| store_e.read(cx).play_paths((*list_for_click).clone(), ix))
             .child(lead)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .text_size(m.text_sm)
-                            .text_color(if is_current {
-                                t.accent
-                            } else if missing {
-                                t.text_faint
-                            } else {
-                                t.text
-                            })
-                            .when(is_current, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .when(is_current, |d| d.child(Icon::Wave.el().size(px(11.)).text_color(t.accent)))
-                            .child(div().truncate().child(track.title.clone())),
-                    )
-                    .child(div().text_size(m.text_xs).text_color(t.text_muted).truncate().child(sub)),
-            )
+            .child(text)
             .child(
                 mono(if track.duration_ms > 0 { format::clock(track.duration()) } else { String::new() }, cx)
+                    .flex_none()
                     .text_size(m.text_xs)
                     .text_color(t.text_faint),
             )
@@ -372,39 +492,59 @@ impl LibraryPanel {
         let store = self.store.clone();
         let current_here =
             self.current.as_ref().and_then(|c| lib.position(c)).is_some_and(|p| g.tracks.contains(&p));
+        let fit = self.fit;
+        let text = if fit.dense {
+            let sub = if fit.tiny() {
+                None
+            } else if fit.narrow() {
+                // Albums: the artist; artists/genres: "N albums".
+                Some(g.subtitle.clone())
+            } else {
+                Some(sub)
+            };
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .text_size(m.text_sm)
+                .text_color(if current_here { t.accent } else { t.text })
+                .font_weight(FontWeight::MEDIUM)
+                .child(inline_title(g.name.clone(), sub, cx))
+        } else {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_size(m.text_sm)
+                        .text_color(if current_here { t.accent } else { t.text })
+                        .font_weight(FontWeight::MEDIUM)
+                        .truncate()
+                        .child(g.name.clone()),
+                )
+                .child(div().text_size(m.text_xs).text_color(t.text_muted).truncate().child(sub))
+        };
         div()
             .id(("group", ix))
             .group("group-row")
             .relative()
-            .h(px(GROUP_ROW_H))
+            .h(px(fit.group_h()))
             .w_full()
             .flex()
             .items_center()
-            .gap(px(10.))
-            .px(px(6.))
+            .gap(px(if fit.dense { 6. } else { 10. }))
+            .px(px(if fit.dense { 4. } else { 6. }))
+            .overflow_hidden()
             .rounded(m.radius_small)
             .cursor_pointer()
             .hover(|s| s.bg(t.surface_hover))
             .on_click(cx.listener(move |this, _, _, cx| this.open(detail.clone(), cx)))
-            .child(art_thumb(g.art.as_ref(), 36., cx))
+            .child(art_thumb(g.art.as_ref(), if fit.dense { 20. } else { 36. }, cx))
+            .child(text)
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_size(m.text_sm)
-                            .text_color(if current_here { t.accent } else { t.text })
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate()
-                            .child(g.name.clone()),
-                    )
-                    .child(div().text_size(m.text_xs).text_color(t.text_muted).truncate().child(sub)),
-            )
-            .child(
-                div().invisible().group_hover("group-row", |s| s.visible()).child(
+                div().flex_none().invisible().group_hover("group-row", |s| s.visible()).child(
                     tool_button(("gplay", ix), Icon::Play, px(13.), false, "Play", cx)
                         .on_click(move |_, _, cx| store.read(cx).play_tracks(&tracks, 0)),
                 ),
@@ -430,31 +570,50 @@ impl LibraryPanel {
             )
             .into(),
         };
-        let mut tabs = div().flex().items_center().gap(px(2.)).flex_wrap();
+        let fit = self.fit;
+        let short = fit.narrow();
+        // One line, never wraps: short labels when narrow, and if it still
+        // doesn't fit the strip scrolls sideways (mouse wheel works too).
+        let mut tabs =
+            div().id("lib-tabs").flex_1().min_w_0().flex().items_center().gap(px(1.)).overflow_x_scroll();
         for tab in Tab::ALL {
             let active = tab == self.tab && self.detail.is_none();
+            let label = if short { tab.short_label() } else { tab.label() };
             tabs = tabs.child(
                 div()
                     .id(SharedString::from(format!("tab-{}", tab.label())))
-                    .px(px(7.))
+                    .flex_none()
+                    .px(px(if fit.dense { 5. } else { 7. }))
                     .py(px(2.))
                     .rounded(m.radius_small)
                     .text_size(m.text_sm)
+                    .whitespace_nowrap()
                     .cursor_pointer()
                     .text_color(if active { t.text } else { t.text_muted })
                     .when(active, |d| d.bg(t.surface_hover).font_weight(FontWeight::MEDIUM))
                     .hover(|s| s.text_color(t.text))
+                    .when(label != tab.label(), |d| d.tooltip(tooltip(tab.label())))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_tab(tab, cx)))
-                    .child(tab.label()),
+                    .child(label),
             );
         }
         div()
             .flex()
+            .flex_none()
             .items_center()
-            .gap(px(8.))
-            .child(div().flex_1().min_w_0().overflow_hidden().child(tabs))
-            .child(div().text_size(m.text_xs).text_color(t.text_faint).whitespace_nowrap().child(status))
-            .child(div().w(px(150.)).flex_none().child(self.search.clone()))
+            .gap(px(if fit.dense { 6. } else { 8. }))
+            .child(tabs)
+            .when(fit.w >= 620., |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .text_size(m.text_xs)
+                        .text_color(t.text_faint)
+                        .whitespace_nowrap()
+                        .child(status),
+                )
+            })
+            .child(div().w(px(fit.search_w())).flex_none().child(self.search.clone()))
             .into_any_element()
     }
 
@@ -542,8 +701,9 @@ impl LibraryPanel {
     fn folders(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.theme().clone();
         let m = t.metrics();
+        let fit = self.fit;
         let store = self.store.read(cx);
-        let mut list = div().flex().flex_col().gap(px(2.));
+        let mut list = div().flex().flex_none().flex_col().gap(px(if fit.dense { 0. } else { 2. }));
         for (i, d) in store.dirs.clone().into_iter().enumerate() {
             let dd = d.clone();
             list = list.child(
@@ -554,10 +714,12 @@ impl LibraryPanel {
                     .items_center()
                     .gap(px(8.))
                     .px(px(6.))
-                    .h(px(28.))
+                    .h(px(fit.item_h(28.)))
+                    .flex_none()
+                    .overflow_hidden()
                     .rounded(m.radius_small)
                     .hover(|s| s.bg(t.surface_hover))
-                    .child(Icon::Disk.el().size(px(13.)).text_color(t.text_muted))
+                    .child(Icon::Disk.el().flex_none().size(px(13.)).text_color(t.text_muted))
                     .child(
                         div()
                             .flex_1()
@@ -567,7 +729,7 @@ impl LibraryPanel {
                             .child(d.display().to_string()),
                     )
                     .child(
-                        div().invisible().group_hover("dir-row", |s| s.visible()).child(
+                        div().flex_none().invisible().group_hover("dir-row", |s| s.visible()).child(
                             tool_button(("rmdir", i), Icon::Close, px(11.), false, "Remove from library", cx)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.store.update(cx, |s, cx| s.remove_music_dir(&dd, cx));
@@ -583,11 +745,12 @@ impl LibraryPanel {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(if fit.dense { 6. } else { 8. }))
             .child(list)
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .gap(px(6.))
                     .child(
                         text_button("add-dir", Some(Icon::Plus), "Add folder…", true, cx)
@@ -625,7 +788,8 @@ impl LibraryPanel {
         let t = cx.theme().clone();
         let m = t.metrics();
         let nodes = self.folder_nodes(cx);
-        let mut list = div().flex().flex_col();
+        let fit = self.fit;
+        let mut list = div().flex().flex_none().flex_col();
         // A node is shown when every ancestor folder in the tree is expanded.
         let mut hidden_below: Option<usize> = None;
         for (i, n) in nodes.iter().enumerate() {
@@ -668,35 +832,46 @@ impl LibraryPanel {
                     .id(("folder", i))
                     .group("folder-row")
                     .flex()
+                    .flex_none()
                     .items_center()
-                    .gap(px(6.))
-                    .pl(px(6. + 16. * n.depth as f32))
-                    .pr(px(6.))
-                    .h(px(30.))
+                    .gap(px(if fit.dense { 4. } else { 6. }))
+                    .pl(px(4. + fit.indent(n.depth)))
+                    .pr(px(if fit.dense { 4. } else { 6. }))
+                    .h(px(fit.item_h(30.)))
+                    .overflow_hidden()
                     .rounded(m.radius_small)
                     .cursor_pointer()
                     .hover(|s| s.bg(t.surface_hover))
                     .on_click(cx.listener(move |this, _, _, cx| this.open(Detail::Folder(path.clone()), cx)))
                     .child(chevron)
-                    .child(Icon::Disk.el().size(px(13.)).text_color(t.text_muted))
+                    .when(!fit.tiny(), |d| {
+                        d.child(Icon::Disk.el().flex_none().size(px(12.)).text_color(t.text_muted))
+                    })
                     .child(div().flex_1().min_w_0().truncate().text_size(m.text_sm).child(n.name.clone()))
+                    .child(count_label(n.tracks.len(), fit, cx))
                     .child(
-                        div()
-                            .text_size(m.text_xs)
-                            .text_color(t.text_faint)
-                            .child(plural(n.tracks.len(), "song")),
-                    )
-                    .child(
-                        div().invisible().group_hover("folder-row", |s| s.visible()).child(
+                        div().flex_none().invisible().group_hover("folder-row", |s| s.visible()).child(
                             tool_button(("fplay", i), Icon::Play, px(12.), false, "Play folder", cx)
                                 .on_click(move |_, _, cx| s.read(cx).play_paths(tracks.clone(), 0)),
                         ),
                     ),
             );
         }
-        let heading =
-            |text: &'static str| div().pt(px(4.)).text_size(m.text_xs).text_color(t.text_faint).child(text);
-        let mut section = div().flex().flex_col().gap(px(2.)).child(heading("FOLDERS"));
+        let heading = |text: &'static str| {
+            div()
+                .flex_none()
+                .pt(px(if fit.dense { 2. } else { 4. }))
+                .text_size(m.text_xs)
+                .text_color(t.text_faint)
+                .whitespace_nowrap()
+                .child(text)
+        };
+        let mut section = div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap(px(if fit.dense { 0. } else { 2. }))
+            .child(heading("FOLDERS"));
         if nodes.is_empty() {
             section = section.child(
                 div()
@@ -715,7 +890,8 @@ impl LibraryPanel {
         let m = t.metrics();
         let store = self.store.read(cx);
         let queue_len = store.status.read(cx).queue.items.len();
-        let mut list = div().flex().flex_col();
+        let fit = self.fit;
+        let mut list = div().flex().flex_none().flex_col();
         for (i, p) in store.playlists.iter().enumerate() {
             let file = p.file.clone();
             let tracks = p.tracks.clone();
@@ -725,26 +901,29 @@ impl LibraryPanel {
                     .id(("pl", i))
                     .group("pl-row")
                     .flex()
+                    .flex_none()
                     .items_center()
-                    .gap(px(10.))
-                    .px(px(6.))
-                    .h(px(36.))
+                    .gap(px(if fit.dense { 6. } else { 10. }))
+                    .px(px(if fit.dense { 4. } else { 6. }))
+                    .h(px(fit.item_h(36.)))
+                    .overflow_hidden()
                     .rounded(m.radius_small)
                     .cursor_pointer()
                     .hover(|s| s.bg(t.surface_hover))
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.open(Detail::Playlist(file.clone()), cx)),
                     )
-                    .child(Icon::Layout.el().size(px(14.)).text_color(t.text_muted))
-                    .child(div().flex_1().min_w_0().truncate().text_size(m.text_sm).child(p.name.clone()))
                     .child(
-                        div()
-                            .text_size(m.text_xs)
-                            .text_color(t.text_faint)
-                            .child(plural(p.tracks.len(), "song")),
+                        Icon::Layout
+                            .el()
+                            .flex_none()
+                            .size(px(if fit.dense { 12. } else { 14. }))
+                            .text_color(t.text_muted),
                     )
+                    .child(div().flex_1().min_w_0().truncate().text_size(m.text_sm).child(p.name.clone()))
+                    .child(count_label(p.tracks.len(), fit, cx))
                     .child(
-                        div().invisible().group_hover("pl-row", |s| s.visible()).child(
+                        div().flex_none().invisible().group_hover("pl-row", |s| s.visible()).child(
                             tool_button(("plplay", i), Icon::Play, px(12.), false, "Play", cx)
                                 .on_click(move |_, _, cx| s.read(cx).play_paths(tracks.clone(), 0)),
                         ),
@@ -766,29 +945,45 @@ impl LibraryPanel {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(if fit.dense { 4. } else { 6. }))
             .child(folders)
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .gap(px(6.))
-                    .child(text_button("new-pl", Some(Icon::Plus), "New playlist", true, cx).on_click(
-                        cx.listener(|this, _, window, cx| {
+                    .overflow_hidden()
+                    .child(
+                        text_button(
+                            "new-pl",
+                            Some(Icon::Plus),
+                            if fit.narrow() { "New" } else { "New playlist" },
+                            true,
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
                             let idx = this
                                 .store
                                 .update(cx, |s, cx| s.create_playlist("New playlist", Vec::new(), cx));
                             this.open_playlist_renaming(idx, window, cx);
-                        }),
-                    ))
+                        })),
+                    )
                     .when(queue_len > 0, |d| {
-                        d.child(text_button("save-q", None, "Save queue as playlist", false, cx).on_click(
-                            cx.listener(|this, _, window, cx| {
+                        d.child(
+                            text_button(
+                                "save-q",
+                                None,
+                                if fit.narrow() { "Save queue" } else { "Save queue as playlist" },
+                                false,
+                                cx,
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 let items = this.store.read(cx).status.read(cx).queue.items.clone();
                                 let idx =
                                     this.store.update(cx, |s, cx| s.create_playlist("Queue", items, cx));
                                 this.open_playlist_renaming(idx, window, cx);
-                            }),
-                        ))
+                            })),
+                        )
                     }),
             )
             .child(list)
@@ -905,48 +1100,65 @@ impl LibraryPanel {
         let is_album = matches!(detail, Detail::Group { tab: Tab::Albums, .. });
         let list = Arc::new(tracks);
         let status = store.status.read(cx).clone();
+        let fit = self.fit;
+        // Small panel: icon-only secondary actions on one line, smaller art.
+        let tight = fit.dense || fit.narrow() || fit.short();
+        let art_size = if fit.h < 200. || fit.tiny() {
+            None
+        } else if tight {
+            Some(40.)
+        } else {
+            Some(64.)
+        };
+        // Secondary action: text button normally, icon button when tight.
+        let action = |id: &'static str, icon: Icon, label: &'static str, cx: &App| {
+            if tight {
+                tool_button(id, icon, px(12.), false, label, cx)
+            } else {
+                text_button(id, Some(icon), label, false, cx)
+            }
+        };
 
         let (s1, s2, s3, s4) =
             (self.store.clone(), self.store.clone(), self.store.clone(), self.store.clone());
         let (l1, l2, l3, l4, l5) = (list.clone(), list.clone(), list.clone(), list.clone(), list.clone());
         let mut actions = div()
             .flex()
-            .flex_wrap()
-            .gap(px(4.))
+            .items_center()
+            .when(tight, |d| d.flex_none().overflow_hidden())
+            .when(!tight, |d| d.flex_wrap())
+            .gap(px(if tight { 2. } else { 4. }))
             .child(
                 text_button("d-play", Some(Icon::Play), "Play", true, cx)
                     .on_click(move |_, _, cx| s1.read(cx).play_paths((*l1).clone(), 0)),
             )
-            .child(text_button("d-shuffle", Some(Icon::Shuffle), "Shuffle", false, cx).on_click(
-                move |_, _, cx| {
-                    let s = s2.read(cx);
-                    if !status.queue.shuffle {
-                        s.command(PlayerCommand::ToggleShuffle);
-                    }
-                    let start = (std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .subsec_nanos() as usize)
-                        % l2.len().max(1);
-                    s.play_paths((*l2).clone(), start);
-                },
-            ))
+            .child(action("d-shuffle", Icon::Shuffle, "Shuffle", cx).on_click(move |_, _, cx| {
+                let s = s2.read(cx);
+                if !status.queue.shuffle {
+                    s.command(PlayerCommand::ToggleShuffle);
+                }
+                let start = (std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .subsec_nanos() as usize)
+                    % l2.len().max(1);
+                s.play_paths((*l2).clone(), start);
+            }))
             .child(
-                text_button("d-next", Some(Icon::Next), "Play next", false, cx)
+                action("d-next", Icon::Next, "Play next", cx)
                     .on_click(move |_, _, cx| s3.read(cx).play_next((*l3).clone())),
             )
             .child(
-                text_button("d-queue", Some(Icon::Plus), "Queue", false, cx)
+                action("d-queue", Icon::Plus, if tight { "Add to queue" } else { "Queue" }, cx)
                     .on_click(move |_, _, cx| s4.read(cx).enqueue((*l4).clone())),
             );
         if playlist.is_none() {
             actions = actions.child(
-                text_button("d-pl", Some(Icon::Layout), "Add to playlist", false, cx).on_click(cx.listener(
-                    move |this, _, _, cx| {
+                action("d-pl", Icon::Layout, if tight { "Add to playlist…" } else { "Add to playlist" }, cx)
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         this.picker = Some((*l5).clone());
                         cx.notify();
-                    },
-                )),
+                    })),
             );
         } else {
             let file = playlist.clone().unwrap();
@@ -955,24 +1167,25 @@ impl LibraryPanel {
                     text_button("d-rename", None, "Rename", false, cx)
                         .on_click(cx.listener(|this, _, window, cx| this.start_rename(window, cx))),
                 )
-                .child(text_button("d-delete", Some(Icon::Close), "Delete", false, cx).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        let f = file.clone();
-                        this.store.update(cx, |s, cx| {
-                            if let Some(i) = s.playlists.iter().position(|p| p.file == f) {
-                                s.delete_playlist(i, cx);
-                            }
-                        });
-                        this.detail = None;
-                        cx.notify();
-                    }),
-                ));
+                .child(
+                    action("d-delete", Icon::Close, if tight { "Delete playlist" } else { "Delete" }, cx)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let f = file.clone();
+                            this.store.update(cx, |s, cx| {
+                                if let Some(i) = s.playlists.iter().position(|p| p.file == f) {
+                                    s.delete_playlist(i, cx);
+                                }
+                            });
+                            this.detail = None;
+                            cx.notify();
+                        })),
+                );
         }
 
         let title_el = match &self.renaming {
-            Some(field) => div().w(px(220.)).child(field.clone()).into_any_element(),
+            Some(field) => div().w_full().max_w(px(220.)).child(field.clone()).into_any_element(),
             None => div()
-                .text_size(m.text_lg)
+                .text_size(if tight { m.text_md } else { m.text_lg })
                 .font_weight(FontWeight::SEMIBOLD)
                 .truncate()
                 .child(title)
@@ -981,7 +1194,8 @@ impl LibraryPanel {
 
         let header = div()
             .flex()
-            .gap(px(10.))
+            .flex_none()
+            .gap(px(if tight { 6. } else { 10. }))
             .items_start()
             .child(tool_button("back", Icon::Previous, px(12.), false, "Back", cx).on_click(cx.listener(
                 |this, _, _, cx| {
@@ -990,14 +1204,14 @@ impl LibraryPanel {
                     cx.notify();
                 },
             )))
-            .child(art_thumb(art.as_ref(), 64., cx))
+            .when_some(art_size, |d, size| d.child(art_thumb(art.as_ref(), size, cx)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(3.))
+                    .gap(px(if tight { 2. } else { 3. }))
                     .child(title_el)
                     .child(div().text_size(m.text_xs).text_color(t.text_muted).truncate().child(sub))
                     .child(actions),
@@ -1023,7 +1237,7 @@ impl LibraryPanel {
             .size_full()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(if tight { 4. } else { 8. }))
             .child(header)
             .child(div().flex_1().min_h_0().child(body))
             .into_any_element()
@@ -1035,7 +1249,11 @@ impl LibraryPanel {
         let m = t.metrics();
         let names: Vec<(usize, String)> =
             self.store.read(cx).playlists.iter().enumerate().map(|(i, p)| (i, p.name.clone())).collect();
-        let mut menu = div().id("picker-list").max_h(px(220.)).overflow_y_scroll().flex().flex_col();
+        // Fit inside the panel: leave room for the caption and padding.
+        let fit = self.fit;
+        let menu_h = (fit.h - 48.).clamp(60., 220.);
+        let menu_w = (fit.w - 16.).clamp(140., 220.);
+        let mut menu = div().id("picker-list").max_h(px(menu_h)).overflow_y_scroll().flex().flex_col();
         let item = |id: (&'static str, usize), label: String, cx: &App| {
             let t = cx.theme();
             div()
@@ -1093,7 +1311,7 @@ impl LibraryPanel {
             .child(
                 div()
                     .id("picker")
-                    .w(px(220.))
+                    .w(px(menu_w))
                     .p(px(6.))
                     .rounded(m.radius)
                     .bg(t.surface_raised)
@@ -1107,6 +1325,7 @@ impl LibraryPanel {
                             .pb(px(4.))
                             .text_size(m.text_xs)
                             .text_color(t.text_faint)
+                            .truncate()
                             .child(format!("Add {} to…", plural(tracks.len(), "song"))),
                     )
                     .child(menu),
@@ -1117,6 +1336,12 @@ impl LibraryPanel {
 
 impl Render for LibraryPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let size = self.size.get();
+        self.fit = Fit {
+            w: f32::from(size.width),
+            h: f32::from(size.height),
+            dense: cx.theme().density == Density::Compact || self.size.is_compact(),
+        };
         self.refresh_cache(cx);
         let body = match (self.detail.clone(), self.tab) {
             (Some(d), _) => self.detail_view(d, cx),
@@ -1132,7 +1357,8 @@ impl Render for LibraryPanel {
             .size_full()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(if self.fit.dense { 6. } else { 8. }))
+            .child(self.size.probe())
             .child(header)
             .child(div().flex_1().min_h_0().child(body))
             .children(picker)
@@ -1351,5 +1577,27 @@ impl Render for QueuePanel {
             .child(header)
             .child(div().flex_1().min_h_0().child(list))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Fit;
+
+    #[test]
+    fn fit_rows_and_indent() {
+        let small = Fit { w: 340., h: 230., dense: true };
+        assert!(small.narrow() && small.short() && !small.tiny());
+        assert_eq!(small.track_h(), 24.);
+        assert_eq!(small.item_h(36.), 24.);
+        // Indent is capped so deep folders keep their names visible.
+        assert_eq!(small.indent(2), 20.);
+        assert_eq!(small.indent(9), small.indent(3));
+        assert!((84.0..=130.0).contains(&small.search_w()));
+
+        let roomy = Fit { w: 900., h: 600., dense: false };
+        assert_eq!(roomy.track_h(), 34.);
+        assert_eq!(roomy.item_h(36.), 36.);
+        assert_eq!(roomy.search_w(), 150.);
     }
 }
